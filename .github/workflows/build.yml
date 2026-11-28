@@ -54,8 +54,8 @@ jobs:
                   applicationId 'com.jarvis.app'
                   minSdk 26
                   targetSdk 34
-                  versionCode 5
-                  versionName '5.0'
+                  versionCode 6
+                  versionName '6.0'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -181,7 +181,7 @@ jobs:
                       setOnClickListener { action() }
                   })
                   box.addView(TextView(this).apply {
-                      text = "Jarvis वर्जन 5"
+                      text = "Jarvis वर्जन 6"
                       textSize = 24f
                       gravity = Gravity.CENTER
                   })
@@ -264,6 +264,7 @@ jobs:
           import android.os.Handler
           import android.os.IBinder
           import android.os.Looper
+          import android.os.SystemClock
           import android.provider.AlarmClock
           import android.provider.ContactsContract
           import android.provider.MediaStore
@@ -308,6 +309,11 @@ jobs:
               private var lastNumber: String? = null
               private var session = 0
               private var aiError = ""
+              private var activeUntil = 0L
+              private var muted = false
+              private var lastLine = ""
+              private val resume = Runnable { listenAgain() }
+              private val unmute = Runnable { unmuteNow() }
               private val timeout = Runnable { finishCommand() }
               private val unknownCaller = Runnable { announce(null) }
 
@@ -368,7 +374,7 @@ jobs:
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   when (intent?.action) {
                       STOP -> stopSelf()
-                      LISTEN -> wake()
+                      LISTEN -> { stayAwake(); wake() }
                   }
                   return if (intent?.action == STOP) START_NOT_STICKY else START_STICKY
               }
@@ -419,7 +425,7 @@ jobs:
 
               private val wakeListener = object : org.vosk.android.RecognitionListener {
                   private fun check(json: String?) {
-                      if (json?.contains("jarvis") == true) wake()
+                      if (json?.contains("jarvis") == true && !busy) { stayAwake(); wake() }
                   }
                   override fun onPartialResult(hypothesis: String?) { check(hypothesis) }
                   override fun onResult(hypothesis: String?) { check(hypothesis) }
@@ -428,7 +434,7 @@ jobs:
                   override fun onTimeout() {}
               }
 
-              private fun wake(greeting: String = pick("हाँ बॉस बोलिए", "Yes boss", "হয় বছ, কওক")) {
+              private fun wake(greeting: String = greeting()) {
                   if (busy || inCall) return
                   busy = true
                   session++
@@ -447,7 +453,58 @@ jobs:
                   }
               }
 
+              // ---------- conversation mode ----------
+
+              // After the wake word, keep taking commands for five minutes
+              private fun stayAwake() { activeUntil = SystemClock.elapsedRealtime() + 5 * 60 * 1000L }
+
+              private fun awake() = SystemClock.elapsedRealtime() < activeUntil
+
+              private fun oneOf(vararg lines: String): String {
+                  lastLine = lines.filter { it != lastLine }.random()
+                  return lastLine
+              }
+
+              private fun greeting(): String = when (language()) {
+                  "en-IN" -> oneOf("Yes boss, what can I do?", "I'm listening.", "Ready when you are.",
+                      "Hey boss, tell me.", "Yes, I'm here.", "At your service, boss.", "Go ahead.")
+                  "as-IN" -> oneOf("হয় বছ, কওক", "কওক, কি কৰিব লাগে?", "মই শুনি আছোঁ", "মই সাজু আছোঁ",
+                      "হয়, কওক", "কি সহায় কৰিম?")
+                  else -> oneOf("हाँ बॉस, क्या करना है?", "जी बोलिए, मैं तैयार हूँ", "हाँ, सुन रहा हूँ",
+                      "बताइए बॉस, क्या काम है?", "जी बॉस, हुक्म कीजिए", "मैं यहीं हूँ, बोलिए",
+                      "हाँ जी, क्या सेवा करूँ?", "बोलिए बॉस")
+              }
+
+              private fun listenAgain() {
+                  if (destroyed || busy || inCall || ringing) return
+                  val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+                  // Music or video is playing, so go back to waiting for the wake word
+                  if (!awake() || audio.isMusicActive) {
+                      activeUntil = 0L
+                      startWake()
+                      return
+                  }
+                  busy = true
+                  handler.postDelayed(timeout, 25000)
+                  stopWake()
+                  // Keeps the start beep from sounding again and again
+                  audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+                  muted = true
+                  handler.postDelayed(unmute, 1200)
+                  listen()
+              }
+
+              private fun unmuteNow() {
+                  handler.removeCallbacks(unmute)
+                  if (!muted) return
+                  muted = false
+                  (getSystemService(AUDIO_SERVICE) as AudioManager)
+                      .adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+              }
+
               private fun cancelListening() {
+                  handler.removeCallbacks(resume)
+                  unmuteNow()
                   session++
                   handler.removeCallbacks(timeout)
                   recognizer?.destroy()
@@ -457,7 +514,8 @@ jobs:
 
               fun finishCommand() {
                   cancelListening()
-                  startWake()
+                  if (awake() && !inCall && !ringing && !destroyed) handler.postDelayed(resume, 1000)
+                  else startWake()
               }
 
               private fun listen() {
@@ -477,7 +535,8 @@ jobs:
                               if (text == null) finishCommand() else handle(normalize(text))
                           }
                           override fun onError(error: Int) {
-                              if (ringing) finishCommand() else reply("समझ नहीं आया")
+                              // Silence while awake is normal, so just listen again
+                              if (ringing || awake()) finishCommand() else reply("समझ नहीं आया")
                           }
                           override fun onBeginningOfSpeech() {}
                           override fun onRmsChanged(rmsdB: Float) {}
@@ -502,6 +561,7 @@ jobs:
               }
 
               private fun say(message: String, id: String) {
+                  unmuteNow()
                   voiceFor(message).firstOrNull { tts.isLanguageAvailable(it) >= TextToSpeech.LANG_AVAILABLE }
                       ?.let { tts.language = it }
                   tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, id)
@@ -512,6 +572,18 @@ jobs:
               private fun handle(command: String) {
                   val key = getSharedPreferences("jarvis", MODE_PRIVATE).getString("key", "") ?: ""
                   aiError = ""
+                  if (command in listOf("बस", "बस करो", "रुको", "रुक जाओ", "सो जाओ", "चुप", "चुप रहो",
+                          "stop", "stop listening", "sleep", "go to sleep", "চুপ থাকা", "শুই থাকা")) {
+                      activeUntil = 0L
+                      reply(pick("ठीक है बॉस, ज़रूरत हो तो Jarvis बोलिए", "Okay boss, say Jarvis when you need me",
+                          "ঠিক আছে বছ, লাগিলে Jarvis বুলি মাতিব"))
+                      return
+                  }
+                  // Only the name was said
+                  if (command.isEmpty()) {
+                      reply(greeting())
+                      return
+                  }
                   // Calls that are ringing are handled on the phone itself, without waiting
                   if (ringing || key.isEmpty()) {
                       execute(command)
@@ -990,6 +1062,7 @@ jobs:
 
               override fun onDestroy() {
                   destroyed = true
+                  unmuteNow()
                   handler.removeCallbacksAndMessages(null)
                   unregisterReceiver(callReceiver)
                   stopWake()
