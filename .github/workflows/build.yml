@@ -54,8 +54,8 @@ jobs:
                   applicationId 'com.jarvis.app'
                   minSdk 26
                   targetSdk 34
-                  versionCode 6
-                  versionName '6.0'
+                  versionCode 8
+                  versionName '8.0'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -146,7 +146,9 @@ jobs:
           import android.app.Activity
           import android.content.Intent
           import android.content.pm.PackageManager
+          import android.graphics.Color
           import android.net.Uri
+          import android.widget.SeekBar
           import android.os.Bundle
           import android.provider.Settings
           import android.view.Gravity
@@ -175,13 +177,21 @@ jobs:
                       gravity = Gravity.CENTER_HORIZONTAL
                       setPadding(40, 60, 40, 60)
                   }
-                  fun button(label: String, action: () -> Unit) = box.addView(Button(this).apply {
-                      text = label
-                      textSize = 18f
-                      setOnClickListener { action() }
-                  })
+                  box.addView(AvatarView(this), LinearLayout.LayoutParams(560, 560))
+                  fun button(label: String, action: () -> Unit) {
+                      val view = Button(this).apply {
+                          text = label
+                          textSize = 17f
+                          isAllCaps = false
+                          setTextColor(Color.WHITE)
+                          setOnClickListener { action() }
+                      }
+                      style(view, Color.rgb(18, 40, 70))
+                      box.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 16 })
+                  }
                   box.addView(TextView(this).apply {
-                      text = "Jarvis वर्जन 6"
+                      text = "J A R V I S  ·  वर्जन 8"
+                      setTextColor(Color.rgb(60, 200, 255))
                       textSize = 24f
                       gravity = Gravity.CENTER
                   })
@@ -203,20 +213,105 @@ jobs:
                   button("साइलेंट मोड की अनुमति") {
                       startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
                   }
-                  val key = EditText(this).apply { hint = "Gemini API key (AI जवाब के लिए)" }
+                  val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
+                  val status = TextView(this).apply {
+                      textSize = 16f
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                      setPadding(0, 30, 0, 10)
+                  }
+                  fun saved() = prefs.getString("key", "") ?: ""
+                  fun refresh() {
+                      status.text = if (saved().isEmpty()) "API key: सेव नहीं है"
+                          else "API key: सेव है ✓ (आख़िरी अक्षर ${saved().takeLast(4)})"
+                  }
+                  box.addView(status)
+                  val key = EditText(this).apply {
+                      hint = "Gemini API key यहाँ पेस्ट करें"
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(Color.GRAY)
+                  }
                   box.addView(key)
                   button("Key सेव करें") {
-                      getSharedPreferences("jarvis", MODE_PRIVATE).edit()
-                          .putString("key", key.text.toString().trim()).apply()
-                      key.setText("")
-                      Toast.makeText(this, "सेव हो गया", Toast.LENGTH_SHORT).show()
+                      val typed = key.text.toString().trim()
+                      if (typed.isEmpty()) status.text = "पहले बॉक्स में key पेस्ट कीजिए"
+                      else {
+                          prefs.edit().putString("key", typed).apply()
+                          key.setText("")
+                          refresh()
+                      }
                   }
-                  setContentView(ScrollView(this).apply { addView(box) })
+                  button("Key जाँचें") {
+                      val current = saved()
+                      if (current.isEmpty()) status.text = "पहले key सेव कीजिए"
+                      else {
+                          status.text = "जाँच रहा हूँ..."
+                          Thread {
+                              val start = System.currentTimeMillis()
+                              val result = try {
+                                  Brain.understand(current, "टॉर्च चालू करो")
+                                  "Key ठीक है ✓ (${(System.currentTimeMillis() - start) / 1000.0} सेकंड)"
+                              } catch (e: Exception) {
+                                  "दिक्कत: " + Brain.problem(e)
+                              }
+                              runOnUiThread { status.text = result }
+                          }.start()
+                      }
+                  }
+                  button("Key हटाएँ") {
+                      prefs.edit().remove("key").apply()
+                      key.setText("")
+                      refresh()
+                  }
+                  refresh()
+                  fun field(label: String, name: String) {
+                      val input = EditText(this).apply {
+                          hint = label
+                          setText(prefs.getString(name, ""))
+                          setTextColor(Color.WHITE)
+                          setHintTextColor(Color.GRAY)
+                      }
+                      box.addView(input, LinearLayout.LayoutParams(-1, -2))
+                      button("$label सेव करें") {
+                          prefs.edit().putString(name, input.text.toString().trim()).apply()
+                          Toast.makeText(this, "सेव हो गया", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+                  field("आपका नाम", "name")
+                  field("शहर (English में)", "city")
+                  fun slider(label: String, name: String) {
+                      box.addView(TextView(this).apply { text = label; setTextColor(Color.WHITE) })
+                      box.addView(SeekBar(this).apply {
+                          max = 100
+                          progress = prefs.getInt(name, 50)
+                          setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                              override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                                  prefs.edit().putInt(name, value).apply()
+                              }
+                              override fun onStartTrackingTouch(bar: SeekBar?) {}
+                              override fun onStopTrackingTouch(bar: SeekBar?) {}
+                          })
+                      }, LinearLayout.LayoutParams(-1, -2))
+                  }
+                  slider("बोलने की speed", "rate")
+                  slider("आवाज़: भारी ← → पतली", "pitch")
+                  setContentView(ScrollView(this).apply {
+                      setBackgroundColor(Color.rgb(5, 10, 22))
+                      addView(box)
+                  })
               }
 
               private fun choose(code: String, name: String) {
                   setLanguage(code)
                   Toast.makeText(this, name, Toast.LENGTH_SHORT).show()
+              }
+
+              private fun style(view: android.view.View, color: Int) {
+                  view.background = android.graphics.drawable.GradientDrawable().apply {
+                      setColor(color)
+                      cornerRadius = 40f
+                      setStroke(2, Color.rgb(60, 200, 255))
+                  }
               }
 
               private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
@@ -309,6 +404,8 @@ jobs:
               private var lastNumber: String? = null
               private var session = 0
               private var aiError = ""
+              private var paused = false
+              private var greeted = false
               private var activeUntil = 0L
               private var muted = false
               private var lastLine = ""
@@ -403,7 +500,8 @@ jobs:
 
               private fun startWake() {
                   val loaded = model ?: return
-                  if (destroyed || inCall || wakeService != null) return
+                  if (destroyed || inCall || paused || wakeService != null) return
+                  AvatarView.state = "idle"
                   try {
                       val r = Recognizer(loaded, 16000.0f, "[\"jarvis\", \"[unk]\"]")
                       wakeRecognizer = r
@@ -436,6 +534,7 @@ jobs:
 
               private fun wake(greeting: String = greeting()) {
                   if (busy || inCall) return
+                  paused = false
                   busy = true
                   session++
                   handler.postDelayed(timeout, 25000)
@@ -527,7 +626,10 @@ jobs:
                   recognizer?.destroy()
                   recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
                       setRecognitionListener(object : android.speech.RecognitionListener {
-                          override fun onReadyForSpeech(params: Bundle?) { show("सुन रहा हूँ...") }
+                          override fun onReadyForSpeech(params: Bundle?) {
+                              AvatarView.state = "listen"
+                              show("सुन रहा हूँ...")
+                          }
                           override fun onResults(results: Bundle?) {
                               val text = results
                                   ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -560,8 +662,35 @@ jobs:
                   else finishCommand()
               }
 
-              private fun say(message: String, id: String) {
+              // Stops listening until the mic button or an incoming call
+              fun pauseListening() {
+                  activeUntil = 0L
+                  paused = true
+                  cancelListening()
+                  stopWake()
+                  AvatarView.state = "idle"
+                  show("रिकॉर्डिंग के लिए सुनना बंद है। ऐप में 🎤 दबाइए")
+              }
+
+              private fun say(text: String, id: String) {
                   unmuteNow()
+                  val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
+                  val name = prefs.getString("name", "") ?: ""
+                  var message = if (name.isEmpty()) text
+                      else text.replace("बॉस", name).replace("boss", name).replace("Boss", name).replace("বছ", name)
+                  if (id == "greet" && !greeted && !ringing) {
+                      greeted = true
+                      val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                      val hello = when (hour) {
+                          in 4..11 -> "Good morning"
+                          in 12..16 -> "Good afternoon"
+                          else -> "Good evening"
+                      }
+                      message = "$hello $name. $message"
+                  }
+                  tts.setSpeechRate(0.5f + prefs.getInt("rate", 50) / 100f)
+                  tts.setPitch(0.5f + prefs.getInt("pitch", 50) / 100f)
+                  AvatarView.state = "speak"
                   voiceFor(message).firstOrNull { tts.isLanguageAvailable(it) >= TextToSpeech.LANG_AVAILABLE }
                       ?.let { tts.language = it }
                   tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, id)
@@ -584,8 +713,15 @@ jobs:
                       reply(greeting())
                       return
                   }
+                  val instant = listOf("टॉर्च चालू करो", "टॉर्च बंद करो", "लाइट चालू करो", "लाइट बंद करो",
+                      "आवाज़ बढ़ाओ", "आवाज़ कम करो", "आवाज बढ़ाओ", "आवाज कम करो", "बैटरी कितनी है",
+                      "टाइम क्या हुआ", "होम", "पीछे", "torch on", "torch off")
+                  if (command in instant) {
+                      execute(command.replace("लाइट", "टॉर्च"))
+                      return
+                  }
                   // Calls that are ringing are handled on the phone itself, without waiting
-                  if (ringing || key.isEmpty()) {
+                  if (ringing || key.isEmpty() || isLocal(command)) {
                       execute(command)
                       return
                   }
@@ -599,7 +735,7 @@ jobs:
                       try {
                           result = Brain.understand(key, command)
                       } catch (e: Exception) {
-                          error = e.message ?: "network"
+                          error = Brain.problem(e)
                       }
                       handler.post {
                           if (destroyed || asked != session) return@post
@@ -642,8 +778,7 @@ jobs:
                               tts.stop()
                               stopWake()
                               if (wantSpeaker) {
-                                  handler.postDelayed({ speaker() }, 800)
-                                  handler.postDelayed({ speaker() }, 2500)
+                                  handler.postDelayed({ speaker() }, 1800)
                               }
                           }
                           TelephonyManager.EXTRA_STATE_IDLE -> {
@@ -671,6 +806,8 @@ jobs:
               private fun speaker() {
                   if (!inCall || !wantSpeaker) return
                   val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+                  if (audio.isSpeakerphoneOn) return
+                  if (ScreenService.instance?.click("speaker", "speakerphone", "hands-free", "handsfree", "स्पीकर") == true) return
                   audio.mode = AudioManager.MODE_IN_CALL
                   audio.isSpeakerphoneOn = true
               }
@@ -798,7 +935,7 @@ jobs:
               }
 
               private fun execute(command: String) {
-                  if (!ringing && extra(command)) return
+                  if (!ringing && (more(command) || extra(command))) return
                   if (command.startsWith("भाषा ")) {
                       val code = when {
                           has(command, "इंग्लिश", "अंग्रेज", "english") -> "en-IN"
@@ -903,7 +1040,7 @@ jobs:
                   }
               }
 
-              private fun call(number: String, name: String) {
+              fun call(number: String, name: String) {
                   if (!allowed(Manifest.permission.CALL_PHONE)) {
                       reply("कॉल करने की अनुमति नहीं है")
                       return
@@ -985,7 +1122,7 @@ jobs:
                           val text = "हिंदी में, ज़्यादा से ज़्यादा तीन छोटे वाक्यों में, बिना किसी चिह्न के जवाब दो: $question"
                           val body = JSONObject().put("contents", JSONArray().put(
                               JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text)))))
-                          val connection = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent")
+                          val connection = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
                               .openConnection() as HttpURLConnection
                           connection.requestMethod = "POST"
                           connection.connectTimeout = 10000
@@ -1131,6 +1268,13 @@ jobs:
                   val latin = if (Build.VERSION.SDK_INT >= 29)
                       android.icu.text.Transliterator.getInstance("Any-Latin").transliterate(text) else text
                   return Names.skeleton(latin)
+              }
+
+              fun tapBottom() {
+                  val m = resources.displayMetrics
+                  val path = Path().apply { moveTo(m.widthPixels / 2f, m.heightPixels * 0.88f) }
+                  dispatchGesture(GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build(), null, null)
               }
 
               fun swipe(up: Boolean) {
@@ -1407,21 +1551,49 @@ jobs:
           ब्लूटूथ चालू करो | ब्लूटूथ बंद करो | वाईफाई खोलो
           बैटरी | टाइम क्या हुआ | आज क्या तारीख है
           भाषा हिंदी | भाषा इंग्लिश | भाषा असमिया
+          फोटो खींचो | सेल्फी लो | वीडियो रिकॉर्ड करो
+          गाना <song name> सुनाओ   (to play a particular song)
+          मिस्ड कॉल बताओ | वापस कॉल करो
+          मौसम बताओ | <city in English> का मौसम बताओ
+          <HH:MM> बजे <about> याद दिलाना   (24 hour clock)
+          <number> मिनट बाद <about> याद दिलाना
           Write <name> in English letters, as it would be saved in contacts. Keep <message> and <text> in the speaker's own language.
           Never add an action, name, number or message they did not ask for.
           For a question or chat, set "command" to "" and answer in "say", in the speaker's language, in at most three short sentences without symbols.
           If the request is unclear, or the app cannot do it, set "command" to "" and say so or ask in "say".
           """.trim()
 
+              // Says in plain words why the request failed
+              fun problem(e: Exception): String {
+                  val message = e.message ?: ""
+                  return when {
+                      e is java.net.SocketTimeoutException -> "जवाब आने में बहुत देर हुई, इंटरनेट धीमा हो सकता है"
+                      e is java.net.UnknownHostException -> "इंटरनेट नहीं है"
+                      message == "error 400" || message == "error 401" || message == "error 403" ->
+                          "API key गलत है या चालू नहीं है, $message"
+                      message == "error 429" -> "free सीमा पूरी हो गई, थोड़ी देर बाद कोशिश करें"
+                      else -> message.ifEmpty { e.javaClass.simpleName }
+                  }
+              }
+
               // Returns command to answer. Throws when the service cannot be reached.
-              fun understand(key: String, said: String): Pair<String, String> {
+              fun understand(key: String, said: String): Pair<String, String> =
+                  try {
+                      request(key, said)
+                  } catch (e: IllegalStateException) {
+                      if (e.message != "error 503") throw e
+                      Thread.sleep(1500)
+                      request(key, said)
+                  }
+
+              private fun request(key: String, said: String): Pair<String, String> {
                   val body = JSONObject()
                       .put("system_instruction", JSONObject().put("parts",
                           JSONArray().put(JSONObject().put("text", instructions))))
                       .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts",
                           JSONArray().put(JSONObject().put("text", said)))))
                       .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
-                  val connection = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent")
+                  val connection = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
                       .openConnection() as HttpURLConnection
                   connection.requestMethod = "POST"
                   connection.connectTimeout = 10000
@@ -1438,6 +1610,252 @@ jobs:
                   val result = JSONObject(text)
                   return result.optString("command").trim() to result.optString("say").trim()
               }
+          }
+          EOF
+
+          cat > app/src/main/java/com/jarvis/app/AvatarView.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.content.Context
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.RectF
+          import android.os.SystemClock
+          import android.view.View
+          import kotlin.math.abs
+          import kotlin.math.sin
+
+          // Jarvis avatar: a round robot face with turning rings
+          class AvatarView(context: Context) : View(context) {
+              companion object {
+                  @Volatile var state = "idle"
+              }
+
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              override fun onDraw(canvas: Canvas) {
+                  val time = SystemClock.uptimeMillis() / 1000f
+                  val cx = width / 2f
+                  val cy = height / 2f
+                  val size = minOf(width, height) / 2f
+                  val color = when (state) {
+                      "listen" -> Color.rgb(60, 255, 160)
+                      "speak" -> Color.rgb(255, 190, 70)
+                      else -> Color.rgb(60, 200, 255)
+                  }
+                  val speed = if (state == "idle") 30f else 120f
+
+                  paint.style = Paint.Style.STROKE
+                  paint.color = color
+                  for (i in 0..2) {
+                      val r = size * (0.95f - i * 0.12f)
+                      paint.strokeWidth = size * 0.025f
+                      paint.alpha = 220 - i * 60
+                      val start = time * speed * (if (i % 2 == 0) 1 else -1) + i * 40
+                      val box = RectF(cx - r, cy - r, cx + r, cy + r)
+                      canvas.drawArc(box, start, 100f, false, paint)
+                      canvas.drawArc(box, start + 180, 100f, false, paint)
+                  }
+
+                  val head = size * (0.55f + 0.02f * sin(time * 2))
+                  paint.style = Paint.Style.FILL
+                  paint.color = Color.rgb(20, 35, 60)
+                  canvas.drawCircle(cx, cy, head, paint)
+
+                  paint.color = color
+                  val blink = if (time % 4 < 0.15f) 0.15f else 1f
+                  for (side in listOf(-1, 1)) {
+                      val x = cx + side * head * 0.38f
+                      val y = cy - head * 0.15f
+                      canvas.drawOval(RectF(x - head * 0.15f, y - head * 0.13f * blink,
+                          x + head * 0.15f, y + head * 0.13f * blink), paint)
+                  }
+                  val open = if (state == "speak") head * (0.04f + 0.12f * abs(sin(time * 11))) else head * 0.03f
+                  canvas.drawRoundRect(RectF(cx - head * 0.3f, cy + head * 0.35f - open,
+                      cx + head * 0.3f, cy + head * 0.35f + open), open, open, paint)
+                  postInvalidateDelayed(33)
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/jarvis/app/More.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.content.Context
+          import android.content.Intent
+          import android.os.BatteryManager
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.AlarmClock
+          import android.provider.CallLog
+          import android.provider.MediaStore
+          import org.json.JSONObject
+          import java.net.URL
+          import java.net.URLEncoder
+
+          fun isBattery(c: String) = listOf("बैटरी", "बेटरी", "battery", "कितना चार्ज", "চাৰ্জ", "বেটাৰী", "বেটাৰি").any { c.contains(it) }
+
+          // Clear commands that work without AI
+          fun isLocal(c: String) = isBattery(c) ||
+              c.endsWith("को कॉल करो") || c.endsWith("को कॉल लगाओ") || c.endsWith("को फोन लगाओ") ||
+              c in listOf("फोटो खींचो", "फोटो क्लिक करो", "सेल्फी लो", "वीडियो रिकॉर्ड करो", "मिस्ड कॉल बताओ", "वापस कॉल करो")
+
+          fun JarvisService.more(command: String): Boolean {
+              // Dictated text must not be read as a command
+              if (command.startsWith("लिखो ") || (command.contains(" को ") && command.contains(" कि "))) return false
+              when {
+                  command.contains("याद दिला") -> remind(command)
+                  isBattery(command) -> {
+                      val battery = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+                      val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                      val charging = if (battery.isCharging) ", चार्ज हो रही है" else ""
+                      reply("बैटरी $level प्रतिशत है$charging")
+                  }
+                  has(command, "सेल्फी", "selfie") -> camera(selfie = true, video = false)
+                  has(command, "वीडियो रिकॉर्ड", "वीडियो बनाओ", "record video") -> camera(selfie = false, video = true)
+                  has(command, "फोटो खींच", "फोटो खीच", "फोटो क्लिक", "फोटो लो", "पिक्चर क्लिक", "take photo", "take a photo", "click photo") ->
+                      camera(selfie = false, video = false)
+                  has(command, "मिस्ड कॉल", "मिस कॉल", "missed call") -> missed()
+                  has(command, "वापस कॉल", "कॉल बैक", "call back") -> callBack()
+                  has(command, "मौसम", "weather", "বতৰ") -> weather(command)
+                  command.startsWith("गाना ") && command.endsWith(" सुनाओ") ->
+                      song(command.removePrefix("गाना ").removeSuffix(" सुनाओ"))
+                  else -> return false
+              }
+              return true
+          }
+
+          private fun JarvisService.camera(selfie: Boolean, video: Boolean) {
+              if (ScreenService.instance == null) {
+                  reply("पहले ऐप में स्क्रीन कंट्रोल चालू कीजिए")
+                  return
+              }
+              val action = if (video) MediaStore.INTENT_ACTION_VIDEO_CAMERA else MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
+              try {
+                  startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+              } catch (e: Exception) {
+                  reply("कैमरा नहीं खुला")
+                  return
+              }
+              // The camera needs the microphone for video, so stop listening
+              if (video) pauseListening() else finishCommand()
+              val handler = Handler(Looper.getMainLooper())
+              if (selfie) handler.postDelayed({
+                  ScreenService.instance?.click("switch camera", "switch to front camera", "front camera", "flip camera")
+              }, 1800)
+              handler.postDelayed({
+                  val screen = ScreenService.instance
+                  val pressed = screen?.click("shutter", "shutter button", "take photo", "take picture", "capture",
+                      "record", "record video", "start recording") == true
+                  if (!pressed) screen?.tapBottom()
+              }, 3500)
+          }
+
+          private fun JarvisService.song(name: String) {
+              val search = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+                  .putExtra(android.app.SearchManager.QUERY, name)
+                  .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              for (app in listOf("com.google.android.apps.youtube.music", "com.google.android.youtube", null)) {
+                  try {
+                      startActivity(Intent(search).setPackage(app))
+                      reply("$name चला रहा हूँ")
+                      return
+                  } catch (e: Exception) {
+                  }
+              }
+              reply("गाना चलाने वाला ऐप नहीं मिला")
+          }
+
+          // Latest calls of the wanted types, newest first
+          private fun JarvisService.calls(vararg types: Int): List<Pair<String, String>> {
+              val found = mutableListOf<Pair<String, String>>()
+              try {
+                  contentResolver.query(CallLog.Calls.CONTENT_URI,
+                      arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.TYPE),
+                      null, null, CallLog.Calls.DATE + " DESC")?.use {
+                      while (it.moveToNext() && found.size < 3) {
+                          if (it.getInt(2) !in types) continue
+                          val number = it.getString(0) ?: continue
+                          found.add((it.getString(1) ?: number.toList().joinToString(" ")) to number)
+                      }
+                  }
+              } catch (e: SecurityException) {
+              }
+              return found
+          }
+
+          private fun JarvisService.missed() {
+              val list = calls(CallLog.Calls.MISSED_TYPE)
+              reply(if (list.isEmpty()) "कोई मिस्ड कॉल नहीं मिली"
+                  else "पिछली मिस्ड कॉल: " + list.joinToString(", ") { it.first })
+          }
+
+          private fun JarvisService.callBack() {
+              val last = calls(CallLog.Calls.MISSED_TYPE, CallLog.Calls.INCOMING_TYPE).firstOrNull()
+              if (last == null) reply("वापस करने के लिए कोई कॉल नहीं मिली")
+              else call(last.second, last.first)
+          }
+
+          private fun JarvisService.weather(command: String) {
+              var city = command
+              listOf("का मौसम", "में मौसम", "मौसम", "बताओ", "कैसा है", "कैसा", "आज", "weather", "in ", "বতৰ").forEach {
+                  city = city.replace(it, " ")
+              }
+              city = city.trim()
+              if (city.isEmpty()) city = getSharedPreferences("jarvis", Context.MODE_PRIVATE).getString("city", "") ?: ""
+              if (city.isEmpty()) {
+                  reply("पहले ऐप में अपने शहर का नाम सेव कीजिए")
+                  return
+              }
+              val main = Handler(Looper.getMainLooper())
+              Thread {
+                  val answer = try {
+                      val places = JSONObject(URL("https://geocoding-api.open-meteo.com/v1/search?count=1&name=" +
+                          URLEncoder.encode(city, "UTF-8")).readText()).optJSONArray("results")
+                      if (places == null) "$city शहर नहीं मिला, ऐप में अंग्रेज़ी में नाम सेव कीजिए" else {
+                          val place = places.getJSONObject(0)
+                          val data = JSONObject(URL("https://api.open-meteo.com/v1/forecast?latitude=" +
+                              place.getDouble("latitude") + "&longitude=" + place.getDouble("longitude") +
+                              "&current=temperature_2m&daily=temperature_2m_max,temperature_2m_min," +
+                              "precipitation_probability_max&forecast_days=1&timezone=auto").readText())
+                          val daily = data.getJSONObject("daily")
+                          val now = data.getJSONObject("current").getDouble("temperature_2m").toInt()
+                          "$city में अभी $now डिग्री है। आज ज़्यादा से ज़्यादा " +
+                              daily.getJSONArray("temperature_2m_max").getDouble(0).toInt() + " और कम से कम " +
+                              daily.getJSONArray("temperature_2m_min").getDouble(0).toInt() + " डिग्री। बारिश की संभावना " +
+                              daily.getJSONArray("precipitation_probability_max").optInt(0) + " प्रतिशत है"
+                      }
+                  } catch (e: Exception) {
+                      "मौसम की जानकारी नहीं मिली, इंटरनेट देखिए"
+                  }
+                  main.post { reply(answer) }
+              }.start()
+          }
+
+          // Reminders use the phone's clock app, so they ring even if Jarvis is closed
+          private fun JarvisService.remind(command: String) {
+              val minutes = Regex("(\\d+) (मिनट|घंटे|घंटा) बाद").find(command)
+              val time = Regex("(\\d{1,2})(?:[:.](\\d{2}))? ?बजे").find(command)
+              var about = command
+              listOf(minutes?.value, time?.value, "याद दिलाना", "याद दिला देना", "याद दिलाओ", "याद दिला दो", "मुझे",
+                  "शाम", "सुबह", "रात", "दोपहर").forEach { if (it != null) about = about.replace(it, " ") }
+              about = about.trim().ifEmpty { "रिमाइंडर" }
+              if (minutes != null) {
+                  val amount = minutes.groupValues[1].toIntOrNull() ?: 0
+                  val seconds = amount * if (minutes.groupValues[2] == "मिनट") 60 else 3600
+                  if (seconds !in 1..86400) reply("समय समझ नहीं आया")
+                  else start(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+                      .putExtra(AlarmClock.EXTRA_MESSAGE, about).putExtra(AlarmClock.EXTRA_SKIP_UI, true), "रिमाइंडर")
+                  return
+              }
+              var hour = time?.groupValues?.get(1)?.toInt() ?: -1
+              val minute = time?.groupValues?.get(2)?.toIntOrNull() ?: 0
+              if (has(command, "शाम", "रात", "दोपहर") && hour in 1..11) hour += 12
+              if (hour !in 0..23 || minute > 59) reply("कब याद दिलाऊँ? जैसे, शाम 5 बजे पढ़ाई याद दिलाना")
+              else start(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, hour)
+                  .putExtra(AlarmClock.EXTRA_MINUTES, minute).putExtra(AlarmClock.EXTRA_MESSAGE, about)
+                  .putExtra(AlarmClock.EXTRA_SKIP_UI, true), "रिमाइंडर")
           }
           EOF
 
