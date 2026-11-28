@@ -54,8 +54,8 @@ jobs:
                   applicationId 'com.jarvis.app'
                   minSdk 26
                   targetSdk 34
-                  versionCode 2
-                  versionName '2.0'
+                  versionCode 3
+                  versionName '3.0'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -77,6 +77,14 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.CALL_PHONE" />
+              <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+              <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+              <uses-permission android:name="android.permission.READ_CALL_LOG" />
+              <uses-permission android:name="android.permission.READ_CONTACTS" />
+              <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
               <queries>
                   <intent>
                       <action android:name="android.intent.action.MAIN" />
@@ -102,6 +110,18 @@ jobs:
                       android:name=".JarvisService"
                       android:foregroundServiceType="microphone"
                       android:exported="false" />
+                  <service
+                      android:name=".ScreenService"
+                      android:label="Jarvis स्क्रीन कंट्रोल"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/screen" />
+                  </service>
               </application>
           </manifest>
           EOF
@@ -118,38 +138,65 @@ jobs:
           import android.provider.Settings
           import android.view.Gravity
           import android.widget.Button
+          import android.widget.EditText
           import android.widget.LinearLayout
+          import android.widget.ScrollView
           import android.widget.TextView
+          import android.widget.Toast
 
           class MainActivity : Activity() {
+              private val permissions = arrayOf(
+                  Manifest.permission.RECORD_AUDIO,
+                  Manifest.permission.CALL_PHONE,
+                  Manifest.permission.ANSWER_PHONE_CALLS,
+                  Manifest.permission.READ_PHONE_STATE,
+                  Manifest.permission.READ_CALL_LOG,
+                  Manifest.permission.READ_CONTACTS,
+                  Manifest.permission.WRITE_CONTACTS
+              )
+
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  val info = TextView(this).apply {
-                      text = "पहले 'Jarvis चालू करें' दबाइए"
-                      textSize = 20f
-                      gravity = Gravity.CENTER
-                      setPadding(40, 40, 40, 60)
-                  }
-                  fun button(label: String, action: () -> Unit) = Button(this).apply {
-                      text = label
-                      textSize = 20f
-                      setOnClickListener { action() }
-                  }
-                  setContentView(LinearLayout(this).apply {
+                  val box = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      gravity = Gravity.CENTER
-                      addView(info)
-                      addView(button("Jarvis चालू करें") { run(null) })
-                      addView(button("🎤 बोलिए") { run(JarvisService.LISTEN) })
-                      addView(button("Jarvis बंद करें") {
-                          stopService(Intent(this@MainActivity, JarvisService::class.java))
-                      })
+                      gravity = Gravity.CENTER_HORIZONTAL
+                      setPadding(40, 60, 40, 60)
+                  }
+                  fun button(label: String, action: () -> Unit) = box.addView(Button(this).apply {
+                      text = label
+                      textSize = 18f
+                      setOnClickListener { action() }
                   })
+                  box.addView(TextView(this).apply {
+                      text = "Jarvis वर्जन 3"
+                      textSize = 24f
+                      gravity = Gravity.CENTER
+                  })
+                  button("Jarvis चालू करें") { run(null) }
+                  button("🎤 बोलिए") { run(JarvisService.LISTEN) }
+                  button("Jarvis बंद करें") { stopService(Intent(this, JarvisService::class.java)) }
+                  button("स्क्रीन कंट्रोल चालू करें") {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  }
+                  val key = EditText(this).apply { hint = "Gemini API key (AI जवाब के लिए)" }
+                  box.addView(key)
+                  button("Key सेव करें") {
+                      getSharedPreferences("jarvis", MODE_PRIVATE).edit()
+                          .putString("key", key.text.toString().trim()).apply()
+                      key.setText("")
+                      Toast.makeText(this, "सेव हो गया", Toast.LENGTH_SHORT).show()
+                  }
+                  setContentView(ScrollView(this).apply { addView(box) })
               }
 
+              private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
               private fun run(command: String?) {
-                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                      requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                  val missing = permissions.filter { !granted(it) }
+                  val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
+                  if (missing.isNotEmpty() && (!granted(Manifest.permission.RECORD_AUDIO) || !prefs.getBoolean("asked", false))) {
+                      prefs.edit().putBoolean("asked", true).apply()
+                      requestPermissions(missing.toTypedArray(), 1)
                       return
                   }
                   if (!Settings.canDrawOverlays(this)) {
@@ -164,29 +211,47 @@ jobs:
           cat > app/src/main/java/com/jarvis/app/JarvisService.kt <<'EOF'
           package com.jarvis.app
 
+          import android.Manifest
+          import android.accessibilityservice.AccessibilityService
           import android.app.Notification
           import android.app.NotificationChannel
           import android.app.NotificationManager
           import android.app.PendingIntent
           import android.app.Service
+          import android.content.BroadcastReceiver
+          import android.content.ContentProviderOperation
+          import android.content.Context
           import android.content.Intent
+          import android.content.IntentFilter
+          import android.content.pm.PackageManager
           import android.hardware.camera2.CameraCharacteristics
           import android.hardware.camera2.CameraManager
+          import android.media.AudioManager
+          import android.net.Uri
           import android.os.BatteryManager
+          import android.os.Build
           import android.os.Bundle
           import android.os.Handler
           import android.os.IBinder
           import android.os.Looper
+          import android.provider.AlarmClock
+          import android.provider.ContactsContract
           import android.provider.MediaStore
           import android.provider.Settings
           import android.speech.RecognizerIntent
           import android.speech.SpeechRecognizer
           import android.speech.tts.TextToSpeech
           import android.speech.tts.UtteranceProgressListener
+          import android.telecom.TelecomManager
+          import android.telephony.TelephonyManager
+          import org.json.JSONArray
+          import org.json.JSONObject
           import org.vosk.Model
           import org.vosk.Recognizer
           import org.vosk.android.SpeechService
           import org.vosk.android.StorageService
+          import java.net.HttpURLConnection
+          import java.net.URL
           import java.text.SimpleDateFormat
           import java.util.Date
           import java.util.Locale
@@ -206,7 +271,14 @@ jobs:
               private var recognizer: SpeechRecognizer? = null
               private var busy = false
               private var destroyed = false
+              private var ringing = false
+              private var inCall = false
+              private var announced = false
+              private var wantSpeaker = false
+              private var lastNumber: String? = null
+              private var session = 0
               private val timeout = Runnable { finishCommand() }
+              private val unknownCaller = Runnable { announce(null) }
 
               private val aliases = mapOf(
                   "यूट्यूब" to "youtube",
@@ -250,6 +322,8 @@ jobs:
                       }
                   }
 
+                  registerReceiver(callReceiver, IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED))
+
                   StorageService.unpack(this, "model-en-us", "model",
                       { loaded: Model ->
                           if (!destroyed) {
@@ -277,6 +351,7 @@ jobs:
                       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                       .setContentTitle("Jarvis")
                       .setContentText(message)
+                      .setStyle(Notification.BigTextStyle().bigText(message))
                       .setContentIntent(open)
                       .addAction(Notification.Action.Builder(null, "बंद करें", stop).build())
                       .build()
@@ -287,9 +362,11 @@ jobs:
                   (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(1, notification(message))
               }
 
+              // ---------- listening ----------
+
               private fun startWake() {
                   val loaded = model ?: return
-                  if (destroyed || wakeService != null) return
+                  if (destroyed || inCall || wakeService != null) return
                   try {
                       val r = Recognizer(loaded, 16000.0f, "[\"jarvis\", \"[unk]\"]")
                       wakeRecognizer = r
@@ -320,13 +397,15 @@ jobs:
                   override fun onTimeout() {}
               }
 
-              private fun wake() {
-                  if (busy) return
+              private fun wake(greeting: String = "हाँ बॉस बोलिए") {
+                  if (busy || inCall) return
                   busy = true
-                  handler.postDelayed(timeout, 20000)
+                  session++
+                  handler.postDelayed(timeout, 25000)
                   handler.post {
                       stopWake()
-                      if (ttsReady) tts.speak("हाँ बॉस बोलिए", TextToSpeech.QUEUE_FLUSH, null, "greet")
+                      show(greeting)
+                      if (ttsReady) tts.speak(greeting, TextToSpeech.QUEUE_FLUSH, null, "greet")
                       else listen()
                   }
               }
@@ -337,16 +416,21 @@ jobs:
                   }
               }
 
-              private fun finishCommand() {
+              private fun cancelListening() {
+                  session++
                   handler.removeCallbacks(timeout)
                   recognizer?.destroy()
                   recognizer = null
                   busy = false
+              }
+
+              private fun finishCommand() {
+                  cancelListening()
                   startWake()
               }
 
               private fun listen() {
-                  if (destroyed || !busy) return
+                  if (destroyed || !busy || inCall) return
                   if (!SpeechRecognizer.isRecognitionAvailable(this)) {
                       reply("स्पीच सर्विस नहीं मिली")
                       return
@@ -359,9 +443,11 @@ jobs:
                               val text = results
                                   ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                                   ?.firstOrNull()
-                              if (text == null) finishCommand() else handle(text.lowercase())
+                              if (text == null) finishCommand() else handle(normalize(text))
                           }
-                          override fun onError(error: Int) { reply("समझ नहीं आया") }
+                          override fun onError(error: Int) {
+                              if (ringing) finishCommand() else reply("समझ नहीं आया")
+                          }
                           override fun onBeginningOfSpeech() {}
                           override fun onRmsChanged(rmsdB: Float) {}
                           override fun onBufferReceived(buffer: ByteArray?) {}
@@ -373,25 +459,274 @@ jobs:
                   val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                       .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                       .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                      .putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("en-IN"))
                   recognizer?.startListening(intent)
               }
 
               private fun reply(message: String) {
                   show(message)
+                  handler.removeCallbacks(timeout)
+                  handler.postDelayed(timeout, 60000)
                   if (ttsReady) tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "reply")
                   else finishCommand()
               }
 
+              // ---------- incoming calls ----------
+
+              private val callReceiver = object : BroadcastReceiver() {
+                  override fun onReceive(context: Context, intent: Intent) {
+                      when (intent.getStringExtra(TelephonyManager.EXTRA_STATE)) {
+                          TelephonyManager.EXTRA_STATE_RINGING -> {
+                              ringing = true
+                              @Suppress("DEPRECATION")
+                              val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+                              if (number != null) {
+                                  lastNumber = number
+                                  handler.removeCallbacks(unknownCaller)
+                                  announce(number)
+                              } else if (!announced) {
+                                  handler.postDelayed(unknownCaller, 1500)
+                              }
+                          }
+                          TelephonyManager.EXTRA_STATE_OFFHOOK -> {
+                              handler.removeCallbacks(unknownCaller)
+                              ringing = false
+                              inCall = true
+                              cancelListening()
+                              tts.stop()
+                              stopWake()
+                              if (wantSpeaker) {
+                                  handler.postDelayed({ speaker() }, 800)
+                                  handler.postDelayed({ speaker() }, 2500)
+                              }
+                          }
+                          TelephonyManager.EXTRA_STATE_IDLE -> {
+                              handler.removeCallbacks(unknownCaller)
+                              val hadCall = ringing || inCall
+                              ringing = false
+                              inCall = false
+                              announced = false
+                              wantSpeaker = false
+                              if (hadCall) finishCommand()
+                          }
+                      }
+                  }
+              }
+
+              private fun announce(number: String?) {
+                  if (!ringing || announced) return
+                  announced = true
+                  val who = if (number == null) "किसी" else nameOf(number) ?: number.toList().joinToString(" ")
+                  cancelListening()
+                  wake("बॉस, $who का कॉल आ रहा है")
+              }
+
+              @Suppress("DEPRECATION")
+              private fun speaker() {
+                  if (!inCall || !wantSpeaker) return
+                  val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+                  audio.mode = AudioManager.MODE_IN_CALL
+                  audio.isSpeakerphoneOn = true
+              }
+
+              @Suppress("DEPRECATION")
+              private fun answer(onSpeaker: Boolean) {
+                  if (!allowed(Manifest.permission.ANSWER_PHONE_CALLS)) {
+                      reply("कॉल उठाने की अनुमति नहीं है")
+                      return
+                  }
+                  wantSpeaker = onSpeaker
+                  (getSystemService(TELECOM_SERVICE) as TelecomManager).acceptRingingCall()
+                  finishCommand()
+              }
+
+              @Suppress("DEPRECATION")
+              private fun reject() {
+                  if (Build.VERSION.SDK_INT >= 28 && allowed(Manifest.permission.ANSWER_PHONE_CALLS)) {
+                      (getSystemService(TELECOM_SERVICE) as TelecomManager).endCall()
+                      finishCommand()
+                  } else reply("कॉल काटने की अनुमति नहीं है")
+              }
+
+              // ---------- contacts ----------
+
+              private fun allowed(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
+              private fun nameOf(number: String): String? {
+                  if (!allowed(Manifest.permission.READ_CONTACTS)) return null
+                  val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
+                  contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)
+                      ?.use { if (it.moveToFirst()) return it.getString(0) }
+                  return null
+              }
+
+              private fun latin(text: String): String =
+                  if (Build.VERSION.SDK_INT >= 29)
+                      android.icu.text.Transliterator.getInstance("Any-Latin").transliterate(text)
+                  else text
+
+              // Returns name to number. Speaks the problem and returns null if not exactly one person fits.
+              private fun findContact(spoken: String): Pair<String, String>? {
+                  if (!allowed(Manifest.permission.READ_CONTACTS)) {
+                      reply("कॉन्टैक्ट की अनुमति नहीं है")
+                      return null
+                  }
+                  val all = mutableListOf<Pair<String, String>>()
+                  val phone = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+                  val columns = arrayOf(
+                      ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                      ContactsContract.CommonDataKinds.Phone.NUMBER)
+                  contentResolver.query(phone, columns, null, null, null)?.use {
+                      while (it.moveToNext()) {
+                          val name = it.getString(0) ?: continue
+                          val number = it.getString(1) ?: continue
+                          all.add(name to number)
+                      }
+                  }
+                  val wanted = Names.family(Names.clean(spoken))
+                  val sound = Names.skeleton(latin(wanted))
+                  val tests: List<(String) -> Boolean> = listOf(
+                      { n -> Names.clean(n) == wanted },
+                      { n -> sound.length >= 3 && Names.skeleton(latin(n)) == sound },
+                      { n -> Names.clean(n).split(" ").contains(wanted) },
+                      { n -> sound.length >= 3 && " ${Names.skeleton(latin(n))} ".contains(" $sound ") }
+                  )
+                  for (test in tests) {
+                      val found = all.filter { test(it.first) }.distinctBy { Names.clean(it.first) }
+                      if (found.size == 1) return found[0]
+                      if (found.size > 1) {
+                          val names = found.take(3).joinToString(", ") { it.first }
+                          reply("कई नाम मिले: $names. पूरा नाम बोलिए")
+                          return null
+                      }
+                  }
+                  reply("$spoken नाम का कॉन्टैक्ट नहीं मिला")
+                  return null
+              }
+
+              private fun saveContact(name: String, number: String) {
+                  if (!allowed(Manifest.permission.WRITE_CONTACTS)) {
+                      reply("कॉन्टैक्ट सेव करने की अनुमति नहीं है")
+                      return
+                  }
+                  val data = ContactsContract.Data.CONTENT_URI
+                  val ops = arrayListOf(
+                      ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+                          .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
+                          .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null).build(),
+                      ContentProviderOperation.newInsert(data)
+                          .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                          .withValue(ContactsContract.Data.MIMETYPE,
+                              ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
+                          .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, name).build(),
+                      ContentProviderOperation.newInsert(data)
+                          .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                          .withValue(ContactsContract.Data.MIMETYPE,
+                              ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
+                          .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, number)
+                          .withValue(ContactsContract.CommonDataKinds.Phone.TYPE,
+                              ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE).build()
+                  )
+                  try {
+                      contentResolver.applyBatch(ContactsContract.AUTHORITY, ops)
+                      reply("$name का नंबर सेव कर दिया")
+                  } catch (e: Exception) {
+                      reply("नंबर सेव नहीं हो पाया")
+                  }
+              }
+
+              // ---------- commands ----------
+
+              private fun normalize(text: String): String {
+                  var t = text.lowercase()
+                  "०१२३४५६७८९".forEachIndexed { i, c -> t = t.replace(c, '0' + i) }
+                  return t.replace("जार्विस", "").replace("जारविस", "").replace("jarvis", "").trim()
+              }
+
               private fun has(text: String, vararg words: String) = words.any { text.contains(it) }
 
+              private fun without(text: String, vararg words: String): String {
+                  var t = " $text "
+                  words.forEach { t = t.replace(" $it ", " ").replace(" $it ", " ") }
+                  return t.trim().replace(Regex("\\s+"), " ")
+              }
+
               private fun handle(command: String) {
-                  val openWords = listOf("खोलिए", "खोलो", "खोल दो", "खोलें", "ओपन करो", "ओपन", "open")
+                  val digits = Regex("\\+?\\d[\\d -]{5,}\\d").find(command)?.value
+                  val number = digits?.replace(" ", "")?.replace("-", "")
+                  val speakerWord = has(command, "स्पीकर", "speaker")
+                  val callWord = has(command, "कॉल", "काल", "call", "फोन लगा", "फ़ोन लगा", "फोन कर", "फ़ोन कर")
+                  val openWords = listOf("खोलिए", "खोलो", "खोल दो", "खोलें", "खोल", "ओपन करो", "ओपन", "open",
+                      "चालू करो", "चलाओ", "चला दो")
+                  val volumeWord = has(command, "आवाज", "आवाज़", "वॉल्यूम", "volume")
+
                   when {
+                      ringing && has(command, "काट", "रिजेक्ट", "reject", "मत उठा", "cut", "कट") -> reject()
+                      ringing && (speakerWord || has(command, "उठा", "रिसीव", "receive", "आंसर", "answer", "accept")) ->
+                          answer(speakerWord)
+
+                      has(command, "सेव", "save") -> {
+                          val target = number ?: lastNumber
+                          val name = without(command.replace(digits ?: "\u0000", " "),
+                              "इस", "ये", "यह", "इसका", "इसको", "this", "नंबर", "number", "को", "का", "की", "नाम", "से",
+                              "name", "as", "सेव", "save", "करो", "कर", "दो", "लो", "में", "कॉन्टैक्ट", "contact")
+                          when {
+                              target == null -> reply("कौन सा नंबर सेव करूँ?")
+                              name.isEmpty() -> reply("किस नाम से सेव करूँ? नाम के साथ दोबारा बोलिए")
+                              else -> saveContact(name, target)
+                          }
+                      }
+
+                      has(command, "मैसेज", "मेसेज", "message", "एसएमएस", "sms") && command.contains(" को ") -> {
+                          val who = command.substringBefore(" को ").trim()
+                          val body = if (command.contains(" कि ")) command.substringAfter(" कि ") else ""
+                          message(who, body, has(command.substringBefore(" कि "), "व्हाट्स", "वाट्स", "whatsapp"))
+                      }
+
+                      callWord -> {
+                          var who = without(command.replace(digits ?: "\u0000", " "),
+                              "कॉल", "काल", "call", "फोन", "फ़ोन", "को", "पर", "पे", "करो", "कर", "करें", "दो",
+                              "लगाओ", "लगा", "मिलाओ", "to", "please", "नंबर")
+                          who = who.removeSuffix(" जी")
+                          when {
+                              number != null -> call(number, number.toList().joinToString(" "))
+                              who.isEmpty() -> reply("किसे कॉल करूँ?")
+                              else -> findContact(who)?.let { call(it.second, it.first) }
+                          }
+                      }
+
+                      has(command, "अलार्म", "alarm") -> alarm(command)
+
                       has(command, "टॉर्च", "टोर्च", "फ्लैश", "torch", "flash") -> when {
                           has(command, "बंद", "ऑफ", "off", "बुझा") -> torch(false)
                           has(command, "चालू", "ऑन", "on", "जला") -> torch(true)
                           else -> reply("टॉर्च चालू करूँ या बंद?")
                       }
+
+                      volumeWord && has(command, "बढ़ा", "बढा", "तेज", "ज्यादा", "ज़्यादा", "up") -> volume(true)
+                      volumeWord && has(command, "कम", "घटा", "धीम", "down") -> volume(false)
+
+                      command.length < 25 && has(command, "होम", "home") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
+                      command.length < 25 && has(command, "पीछे", "वापस", "बैक", "back") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }
+                      has(command, "स्क्रीनशॉट", "screenshot") && Build.VERSION.SDK_INT >= 28 ->
+                          screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT) }
+                      has(command, "नोटिफिकेशन", "notification") ->
+                          screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS) }
+                      has(command, "स्क्रॉल", "scroll") -> screen { it.swipe(!has(command, "ऊपर", "up")) }
+
+                      has(command, "यूट्यूब", "youtube") && has(command, " पर ", " पे ", "सर्च", "search", "खोज") -> {
+                          val query = without(command, "यूट्यूब", "youtube", "पर", "पे", "सर्च", "search", "खोजो",
+                              "करो", "चलाओ", "चला", "दो", "लगाओ", "on")
+                          start(Intent(Intent.ACTION_VIEW,
+                              Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query))), "यूट्यूब")
+                      }
+
+                      has(command, "गूगल पर", "google पर", "सर्च करो") -> {
+                          val query = without(command, "गूगल", "google", "पर", "पे", "सर्च", "करो")
+                          start(Intent(Intent.ACTION_VIEW,
+                              Uri.parse("https://www.google.com/search?q=" + Uri.encode(query))), "गूगल")
+                      }
+
                       openWords.any { command.contains(it) } -> {
                           var name = command
                           openWords.forEach { name = name.replace(it, "") }
@@ -402,12 +737,112 @@ jobs:
                           val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
                           reply("बैटरी $level प्रतिशत है")
                       }
-                      has(command, "समय", "टाइम", "बजे", "time") -> {
+                      has(command, "टाइम क्या", "समय क्या", "कितने बजे", "क्या टाइम", "कितना टाइम", "टाइम बता", "समय बता", "what time") -> {
                           val now = SimpleDateFormat("h:mm", Locale.US).format(Date())
                           reply("अभी $now बजे हैं")
                       }
-                      else -> reply("यह काम अभी मुझे नहीं आता: $command")
+                      ringing -> finishCommand()
+                      else -> askAi(command)
                   }
+              }
+
+              private fun call(number: String, name: String) {
+                  if (!allowed(Manifest.permission.CALL_PHONE)) {
+                      reply("कॉल करने की अनुमति नहीं है")
+                      return
+                  }
+                  show("$name को कॉल कर रहा हूँ")
+                  try {
+                      startActivity(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null))
+                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                      finishCommand()
+                  } catch (e: Exception) {
+                      reply("कॉल नहीं लग पाई")
+                  }
+              }
+
+              // Opens the message ready to send. The user presses send.
+              private fun message(who: String, body: String, whatsapp: Boolean) {
+                  val contact = findContact(who) ?: return
+                  val intent = if (whatsapp) {
+                      var n = contact.second.filter { it.isDigit() }.trimStart('0')
+                      if (n.length == 10) n = "91$n"
+                      Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$n?text=" + Uri.encode(body)))
+                  } else {
+                      Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", contact.second, null))
+                          .putExtra("sms_body", body)
+                  }
+                  start(intent, "${contact.first} का मैसेज")
+              }
+
+              private fun alarm(command: String) {
+                  val match = Regex("(\\d{1,2})(?:[:.](\\d{2}))?").find(command)
+                  if (match == null) {
+                      reply("कितने बजे का अलार्म? जैसे, 6:30 का अलार्म लगाओ")
+                      return
+                  }
+                  var hour = match.groupValues[1].toInt()
+                  val minute = match.groupValues[2].toIntOrNull() ?: 0
+                  if (has(command, "शाम", "रात", "दोपहर", "pm", "p.m") && hour in 1..11) hour += 12
+                  if (hour > 23 || minute > 59) {
+                      reply("समय समझ नहीं आया")
+                      return
+                  }
+                  start(Intent(AlarmClock.ACTION_SET_ALARM)
+                      .putExtra(AlarmClock.EXTRA_HOUR, hour)
+                      .putExtra(AlarmClock.EXTRA_MINUTES, minute)
+                      .putExtra(AlarmClock.EXTRA_SKIP_UI, true), "अलार्म")
+              }
+
+              private fun volume(up: Boolean) {
+                  val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+                  val direction = if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+                  repeat(3) { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI) }
+                  reply(if (up) "आवाज़ बढ़ा दी" else "आवाज़ कम कर दी")
+              }
+
+              private fun screen(action: (ScreenService) -> Unit) {
+                  val service = ScreenService.instance
+                  if (service == null) {
+                      reply("पहले ऐप में स्क्रीन कंट्रोल चालू कीजिए")
+                      return
+                  }
+                  action(service)
+                  finishCommand()
+              }
+
+              private fun askAi(question: String) {
+                  val key = getSharedPreferences("jarvis", MODE_PRIVATE).getString("key", "") ?: ""
+                  if (key.isEmpty()) {
+                      reply("यह काम अभी मुझे नहीं आता: $question")
+                      return
+                  }
+                  show("सोच रहा हूँ...")
+                  val asked = session
+                  Thread {
+                      val answer = try {
+                          val text = "हिंदी में, ज़्यादा से ज़्यादा तीन छोटे वाक्यों में, बिना किसी चिह्न के जवाब दो: $question"
+                          val body = JSONObject().put("contents", JSONArray().put(
+                              JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text)))))
+                          val connection = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent")
+                              .openConnection() as HttpURLConnection
+                          connection.requestMethod = "POST"
+                          connection.connectTimeout = 10000
+                          connection.readTimeout = 12000
+                          connection.doOutput = true
+                          connection.setRequestProperty("Content-Type", "application/json")
+                          connection.setRequestProperty("x-goog-api-key", key)
+                          connection.outputStream.use { it.write(body.toString().toByteArray()) }
+                          if (connection.responseCode != 200) "AI से जवाब नहीं मिला, error ${connection.responseCode}"
+                          else JSONObject(connection.inputStream.bufferedReader().readText())
+                              .getJSONArray("candidates").getJSONObject(0)
+                              .getJSONObject("content").getJSONArray("parts").getJSONObject(0)
+                              .getString("text").replace("*", "")
+                      } catch (e: Exception) {
+                          "AI से जवाब नहीं मिला, इंटरनेट देखिए"
+                      }
+                      handler.post { if (!destroyed && asked == session) reply(answer) }
+                  }.start()
               }
 
               private fun torch(on: Boolean) {
@@ -467,6 +902,7 @@ jobs:
               override fun onDestroy() {
                   destroyed = true
                   handler.removeCallbacksAndMessages(null)
+                  unregisterReceiver(callReceiver)
                   stopWake()
                   recognizer?.destroy()
                   tts.shutdown()
@@ -474,6 +910,74 @@ jobs:
                   super.onDestroy()
               }
           }
+          EOF
+
+          cat > app/src/main/java/com/jarvis/app/ScreenService.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.graphics.Path
+          import android.view.accessibility.AccessibilityEvent
+
+          class ScreenService : AccessibilityService() {
+              companion object {
+                  var instance: ScreenService? = null
+              }
+
+              override fun onServiceConnected() { instance = this }
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              override fun onInterrupt() {}
+              override fun onDestroy() {
+                  instance = null
+                  super.onDestroy()
+              }
+
+              fun swipe(up: Boolean) {
+                  val m = resources.displayMetrics
+                  val x = m.widthPixels / 2f
+                  val low = m.heightPixels * 0.75f
+                  val high = m.heightPixels * 0.25f
+                  val path = Path().apply {
+                      moveTo(x, if (up) low else high)
+                      lineTo(x, if (up) high else low)
+                  }
+                  dispatchGesture(GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0, 300)).build(), null, null)
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/jarvis/app/Names.kt <<'EOF'
+          package com.jarvis.app
+
+          // Matches a name heard in Hindi with a contact saved in English
+          object Names {
+              fun clean(s: String) = s.lowercase().trim().replace(Regex("\\s+"), " ")
+
+              fun family(s: String) = mapOf(
+                  "मम्मी" to "mummy", "पापा" to "papa", "मामा" to "mama", "मां" to "maa", "माँ" to "maa",
+                  "भैया" to "bhaiya", "दीदी" to "didi"
+              )[s] ?: s
+
+              fun skeleton(latin: String): String {
+                  val plain = java.text.Normalizer.normalize(latin.lowercase(), java.text.Normalizer.Form.NFD)
+                      .replace(Regex("[^a-z ]"), "")
+                  return plain.split(" ").filter { it.isNotEmpty() }.joinToString(" ") { word ->
+                      val w = word.replace("ph", "f").replace("w", "v").replace("z", "j").replace("q", "k")
+                      (w.take(1) + w.drop(1).replace(Regex("[aeiouy]"), "")).replace(Regex("(.)\\1+"), "$1")
+                  }
+              }
+          }
+          EOF
+
+          mkdir -p app/src/main/res/xml
+          cat > app/src/main/res/xml/screen.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canPerformGestures="true" />
           EOF
 
           mkdir -p app/src/main/assets
