@@ -54,8 +54,8 @@ jobs:
                   applicationId 'com.jarvis.app'
                   minSdk 26
                   targetSdk 34
-                  versionCode 11
-                  versionName '11.0'
+                  versionCode 12
+                  versionName '11.1'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -94,8 +94,18 @@ jobs:
               <uses-permission android:name="android.permission.WAKE_LOCK" />
               <uses-permission android:name="android.permission.VIBRATE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+              <uses-feature android:name="android.hardware.camera" android:required="false" />
               <uses-feature android:name="android.hardware.telephony" android:required="false" />
               <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.APP_MUSIC" />
+                  </intent>
                   <intent>
                       <action android:name="android.intent.action.MAIN" />
                       <category android:name="android.intent.category.LAUNCHER" />
@@ -120,6 +130,15 @@ jobs:
                   <service
                       android:name=".JarvisService"
                       android:foregroundServiceType="microphone"
+                      android:exported="false" />
+                  <activity android:name=".PhotoActivity" android:exported="false"
+                      android:excludeFromRecents="true" android:launchMode="singleTask"
+                      android:screenOrientation="portrait" />
+                  <activity android:name=".EmergencyActivity" android:exported="false"
+                      android:excludeFromRecents="true" android:launchMode="singleTask" />
+                  <service
+                      android:name=".EmergencyService"
+                      android:foregroundServiceType="location"
                       android:exported="false" />
                   <activity android:name=".GuardActivity" android:exported="false"
                       android:excludeFromRecents="true" android:launchMode="singleTask" />
@@ -186,7 +205,7 @@ jobs:
                   Manifest.permission.RECORD_AUDIO, Manifest.permission.CALL_PHONE,
                   Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.READ_PHONE_STATE,
                   Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_CONTACTS,
-                  Manifest.permission.WRITE_CONTACTS
+                  Manifest.permission.WRITE_CONTACTS, Manifest.permission.CAMERA, Manifest.permission.READ_EXTERNAL_STORAGE
               )
               private val cyan = Color.rgb(60, 200, 255)
               private val handler = Handler(Looper.getMainLooper())
@@ -220,6 +239,7 @@ jobs:
               override fun onResume() {
                   super.onResume()
                   Guard.restore(this)
+                  Emergency.restore(this)
                   // Lock again after a minute away
                   if (leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > 60000 && proving == null) {
                       unlocked = false
@@ -327,7 +347,7 @@ jobs:
                       gravity = Gravity.CENTER_HORIZONTAL
                       setPadding(40, 40, 40, 60)
                   }
-                  if (name !in listOf("home", "lock")) button("← वापस") { onBackPressed() }
+                  if (name !in listOf("home", "lock")) button("← Back") { onBackPressed() }
                   when (name) {
                       "lock" -> lockPage()
                       "settings" -> settingsPage()
@@ -344,6 +364,7 @@ jobs:
                       "help" -> helpPage()
                       "applock" -> lockSettingPage()
                       "wishes" -> wishPage()
+                      "sos" -> sosPage()
                       "about" -> aboutPage()
                       "versions" -> versionsPage()
                       "tasks" -> tasksPage()
@@ -375,9 +396,9 @@ jobs:
                   box.addView(gear, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
                   text("J A R V I S", 22f, cyan).gravity = Gravity.CENTER
                   box.addView(AvatarView(this), LinearLayout.LayoutParams(480, 480))
-                  button("Jarvis चालू करें") { run(null) }
+                  button("Start Jarvis") { run(null) }
                   button("🎤 बोलिए") { run(JarvisService.LISTEN) }
-                  button("Jarvis बंद करें") {
+                  button("Stop") {
                       stopService(Intent(this, JarvisService::class.java))
                       AvatarView.state = "idle"
                   }
@@ -392,12 +413,13 @@ jobs:
                   text("Settings", 22f, cyan)
                   button("🌐 भाषा") { open("language") }
                   button("🙂 Face") { open("face") }
-                  button("🗣 आवाज़") { open("voice") }
+                  button("🗣 Voice") { open("voice") }
                   button("😴 Busy / सोने वाला mode") { open("away") }
-                  button("🛡 Phone की रखवाली") { open("guard") }
+                  button("🛡 Safe Mode") { open("guard") }
+                  button("🚨 Emergency Mode") { open("sos") }
                   button("🔒 App lock") { open("applock") }
                   button("⏱ सुनने का समय") { open("time") }
-                  button("🔐 अनुमतियाँ") { open("permissions") }
+                  button("🔐 Permissions") { open("permissions") }
                   button("🔑 API key") { open("key") }
                   button("🧠 Memory") { open("memory") }
                   button("👤 मेरी जानकारी") { open("me") }
@@ -447,7 +469,7 @@ jobs:
 
               private fun aboutPage() {
                   text("About", 22f, cyan)
-                  text("J A R V I S  ·  Version 11")
+                  text("J A R V I S  ·  Version 11.1")
                   // Seven taps on the name lead to Boss mode, which needs the owner's code
                   text("Developed by Prayash Kumar Kalita").setOnClickListener {
                       if (++nameTaps >= 7) {
@@ -502,8 +524,10 @@ jobs:
                   text("Versions", 20f, cyan)
                   val base = "https://github.com/bk942346-dotcom/jarvis/releases"
                   val all = listOf(
-                      Triple("11", "मैसेज और आम काम फोन पर ही, दो काम एक साथ, YouTube पर गाना, नई settings, रखवाली के विकल्प, app lock, Boss mode",
+                      Triple("11.1", "Emergency Mode, selfie और photo, screen time, phone के music app में गाना, memory चुनकर मिटाना, speaker और YouTube के सुधार",
                           "latest/download/app-debug.apk"),
+                      Triple("11", "मैसेज और आम काम फोन पर ही, दो काम एक साथ, YouTube पर गाना, नई settings, रखवाली के विकल्प, app lock, Boss mode",
+                          "download/v11/app-debug.apk"),
                       Triple("10", "नए चेहरे, Google Maps, busy और सोने वाला mode, रखवाली, कई काम, logo", "download/v10/app-debug.apk"),
                       Triple("9", "अलग अलग pages, बातचीत, memory, सुनने का समय, Bluetooth, screen समझाना", "download/v8/app-debug.apk"),
                       Triple("8", "Animated चेहरा, photo और video, reminder, मौसम", "download/v7/app-debug.apk"),
@@ -530,12 +554,16 @@ jobs:
                       "Mobile data · अभी नहीं कर सकता",
                       "दो काम एक साथ · 'टॉर्च जलाओ और ब्लूटूथ ऑन करो' · थोड़ा, नया",
                       "App खोलना · 'YouTube खोलो'",
-                      "गाना · 'केसरिया गाना प्ले करो' · पहला नतीजा दबाता है, कभी ad भी हो सकता है",
+                      "गाना · 'केसरिया गाना प्ले करो' · phone के music app में, गाना phone में होना चाहिए",
+                      "YouTube · 'YouTube पर केसरिया चलाओ' · पहला नतीजा दबाता है",
                       "अलार्म, timer, reminder · '5 मिनट का टाइमर लगाओ'",
                       "Maps · 'गुवाहाटी जाने में कितना समय लगेगा' · थोड़ा, जाँच बाकी",
                       "Busy / सोने वाला mode · 'मैं बिजी हूँ' · phone unlock चाहिए",
                       "रखवाली · 'रखवाली चालू करो'",
-                      "Photo, selfie · 'फोटो खींचो' · थोड़ा",
+                      "Photo · 'photo lo' पीछे, 'selfie lo' आगे का कैमरा, 'photo lo aur dikhao' · नया, जाँचिए",
+                      "Screen time · 'screen time 2 minute करो'",
+                      "Phone lock · 'lock करो'",
+                      "Emergency Mode · 'emergency mode active' · नया, test कीजिए",
                       "Screen recording · थोड़ा, phone पर निर्भर",
                       "Notification पढ़ना और हटाना",
                       "Screen समझाना · 'स्क्रीन समझाओ' · सिर्फ़ लिखावट, API key चाहिए",
@@ -562,7 +590,7 @@ jobs:
               }
 
               private fun voicePage() {
-                  text("आवाज़", 20f, cyan)
+                  text("Voice", 20f, cyan)
                   val current = prefs().getString("avatar", "boy")
                   for ((code, name) in listOf("boy" to "लड़के की आवाज़", "girl" to "लड़की की आवाज़"))
                       button(name, current == code) {
@@ -608,7 +636,11 @@ jobs:
               }
 
               private fun guardPage() {
-                  text("Phone की रखवाली", 20f, cyan)
+                  text("Safe Mode", 20f, cyan)
+                  if (Emergency.on(this)) {
+                      text("Emergency के दौरान यहाँ बदलाव बंद है")
+                      return
+                  }
                   text("हिलाने, charger निकालने या screen जगाने पर 5 second beep, फिर तेज़ siren।\n" +
                       "बंद सिर्फ़ fingerprint या PIN से होगा। Phone lock रखें। Switch off करने से रोका नहीं जा सकता।\n" +
                       "Notification से screen जले तो भी alarm बज सकता है।", 14f)
@@ -682,8 +714,8 @@ jobs:
               }
 
               private fun permissionPage() {
-                  text("अनुमतियाँ", 20f, cyan)
-                  button("फोन, कॉन्टैक्ट और माइक") { requestPermissions(permissions, 1) }
+                  text("Permissions", 20f, cyan)
+                  button("फोन, कॉन्टैक्ट, माइक, camera, गाने") { requestPermissions(permissions, 1) }
                   button("दूसरे ऐप के ऊपर दिखना") { overlay() }
                   button("स्क्रीन कंट्रोल") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                   button("नोटिफिकेशन") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
@@ -728,19 +760,117 @@ jobs:
                   }
               }
 
+              private fun tickBox(label: String, ticked: Boolean = false, changed: (Boolean) -> Unit) {
+                  box.addView(CheckBox(this).apply {
+                      this.text = Roman.of(label)
+                      textSize = 15f
+                      setTextColor(Color.WHITE)
+                      isChecked = ticked
+                      setOnCheckedChangeListener { _, now -> changed(now) }
+                  }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 10 })
+              }
+
               private fun memoryPage() {
                   text("Jarvis को क्या याद है", 20f, cyan)
                   val facts = Memory.facts(this)
-                  text(if (facts.isEmpty()) "अभी कुछ याद नहीं रखा।\nबोलिए: याद रखो ..." else "नीचे किसी बात को हटाने के लिए उस पर टैप करें")
-                  for (fact in facts) button(fact) {
-                      Memory.remove(this, fact)
-                      open("memory")
+                  val history = Memory.history(this)
+                  val chosenFacts = mutableSetOf<String>()
+                  val chosenTalk = mutableSetOf<String>()
+                  text(if (facts.isEmpty() && history.isEmpty()) "अभी कुछ याद नहीं रखा।\nबोलिए: याद रखो ..."
+                      else "जिसे मिटाना हो उस पर tick लगाइए")
+                  for (fact in facts) tickBox(fact) { if (it) chosenFacts.add(fact) else chosenFacts.remove(fact) }
+                  if (history.isNotEmpty()) text("पिछली बातचीत", 18f, cyan)
+                  for (line in history) tickBox(line) { if (it) chosenTalk.add(line) else chosenTalk.remove(line) }
+                  if (facts.isEmpty() && history.isEmpty()) return
+                  button("चुने हुए मिटाएँ") {
+                      if (chosenFacts.isEmpty() && chosenTalk.isEmpty()) toast("पहले tick लगाइए")
+                      else {
+                          Memory.removeFacts(this, chosenFacts)
+                          Memory.removeHistory(this, chosenTalk)
+                          open("memory")
+                      }
                   }
-                  text("पिछली बातचीत", 18f, cyan)
-                  text(Memory.history(this).joinToString("\n\n").ifEmpty { "खाली" }, 14f)
-                  button("सारी memory मिटाएँ") {
-                      Memory.forget(this)
-                      open("memory")
+              }
+
+              private fun sosPage() {
+                  text("Emergency Mode", 22f, cyan)
+                  if (Emergency.on(this)) {
+                      text("अभी चालू है")
+                      button("बंद करें (PIN)") { startActivity(Intent(this, EmergencyActivity::class.java)) }
+                      return
+                  }
+                  text("बोलिए: 'Jarvis', जवाब के बाद 'emergency mode active'.\n" +
+                      "बिना पूछे चुने हुए numbers को SMS और WhatsApp पर message और location जाएगी, फिर हर 15 minute SMS, 24 घंटे तक।\n" +
+                      "SMS का पैसा लग सकता है। WhatsApp के लिए phone unlock और screen control चाहिए। Location (GPS) चालू रखिए।", 14f)
+                  Emergency.missing(this)?.let { text("⚠ $it", 15f, Color.YELLOW) }
+                  button("SMS और location की अनुमति दें") {
+                      requestPermissions(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.ACCESS_FINE_LOCATION,
+                          Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.CALL_PHONE), 4)
+                  }
+
+                  text("किसको message जाए", 18f, cyan)
+                  val people = Emergency.people(this)
+                  val callTo = Emergency.callNumber(this)
+                  for (person in people) {
+                      text("${person.first}  ·  ${person.second}")
+                      button("इस number पर auto call", callTo == person.second) {
+                          Emergency.setCallNumber(this, if (callTo == person.second) "" else person.second)
+                          open("sos")
+                      }
+                      button("हटाएँ: ${person.first}") {
+                          Emergency.save(this, people - person)
+                          if (callTo == person.second) Emergency.setCallNumber(this, "")
+                          open("sos")
+                      }
+                  }
+                  if (callTo.isEmpty()) text("Auto call: बंद", 14f)
+                  val name = input("नाम", "")
+                  val number = input("फोन number", "").apply { inputType = InputType.TYPE_CLASS_PHONE }
+                  button("➕ Number जोड़ें") {
+                      val digits = number.text.toString().filter { it.isDigit() || it == '+' }
+                      if (digits.count { it.isDigit() } < 10) toast("पूरा number डालिए")
+                      else if (people.size >= 5) toast("ज़्यादा से ज़्यादा 5 number")
+                      else {
+                          Emergency.save(this, people.filter { it.second != digits } +
+                              (name.text.toString().trim().ifEmpty { "Contact" } to digits))
+                          open("sos")
+                      }
+                  }
+
+                  text("भेजने के बाद कैसे बताए", 18f, cyan)
+                  val quiet = Emergency.vibrateOnly(this)
+                  button("आवाज़: 'भेज दिया boss'", !quiet) { Emergency.setVibrateOnly(this, false); open("sos") }
+                  button("सिर्फ़ vibration (चुपचाप)", quiet) { Emergency.setVibrateOnly(this, true); open("sos") }
+
+                  text("बंद करने का PIN", 18f, cyan)
+                  if (Pin.isSet(this)) text("PIN बना हुआ है। यह Safe Mode वाला ही PIN है, वहीं से बदलिए।", 14f)
+                  else {
+                      val fresh = secret("नया PIN (4 से 8 अंक)")
+                      button("PIN बनाएँ") {
+                          val typed = fresh.text.toString()
+                          if (typed.length !in 4..8) toast("4 से 8 अंक डालिए")
+                          else {
+                              Pin.set(this, typed)
+                              open("sos")
+                          }
+                      }
+                  }
+
+                  text("Message ऐसा जाएगा", 18f, cyan)
+                  // Shown exactly as it will be sent
+                  box.addView(TextView(this).apply {
+                      this.text = Emergency.firstText(this@MainActivity, null).replace("Location abhi nahi mili.", "Location: (map link)")
+                      setTextColor(Color.LTGRAY)
+                  })
+                  button("Test SMS भेजें") {
+                      val list = Emergency.people(this)
+                      if (list.isEmpty() || !granted(Manifest.permission.SEND_SMS)) toast("पहले number और SMS की अनुमति")
+                      else {
+                          val ok = list.count {
+                              Emergency.sendSms(this, it.second, "Yeh Jarvis ka TEST message hai. Koi khatra nahi hai.", null)
+                          }
+                          toast("$ok number को test SMS भेजने को दिया")
+                      }
                   }
               }
 
@@ -840,6 +970,7 @@ jobs:
               companion object {
                   const val LISTEN = "listen"
                   const val STOP = "stop"
+                  const val SAY = "say"
               }
 
               private var pending: ((String) -> Unit)? = null
@@ -925,6 +1056,7 @@ jobs:
                   }
 
                   Guard.restore(this)
+                  Emergency.restore(this)
                   registerReceiver(callReceiver, IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED))
 
                   StorageService.unpack(this, "model-en-us", "model",
@@ -946,6 +1078,7 @@ jobs:
                   when (intent?.action) {
                       STOP -> { Away.stop(this); stopSelf() }
                       LISTEN -> { stayAwake(); wake() }
+                      SAY -> intent?.getStringExtra("text")?.let { report(it) }
                   }
                   return if (intent?.action == STOP) START_NOT_STICKY else START_STICKY
               }
@@ -1160,6 +1293,11 @@ jobs:
                   else understand(key, step, listOf(step))
               }
 
+              // Google's recogniser would pause a video or song, so only "Jarvis" is listened for afterwards
+              fun quietForMedia() {
+                  activeUntil = 0L
+              }
+
               // Stops listening while a slow task is running
               fun hold() {
                   cancelListening()
@@ -1284,6 +1422,16 @@ jobs:
                           "ঠিক আছে বছ, লাগিলে Jarvis বুলি মাতিব"))
                       return
                   }
+                  if (!ringing && isEmergencyStart(command)) {
+                      pending = null
+                      steps.clear()
+                      startEmergency()
+                      return
+                  }
+                  if (!ringing && isEmergencyStop(command)) {
+                      reply("Emergency सिर्फ़ PIN से बंद होती है। ऊपर notification दबाइए")
+                      return
+                  }
                   if (Guard.on(this) && !ringing) {
                       reply("रखवाली चालू है। ऐप खोलकर fingerprint या PIN से बंद कीजिए")
                       return
@@ -1315,7 +1463,10 @@ jobs:
                           }
                       }
                   }
-                  val parts = if (ringing) listOf(command) else splitCommands(command) { quickCommand(it) != null || canOpen(it) }
+                  val parts = if (ringing || (photoChoice(command) != null && wantsToSee(command))) listOf(command) else {
+                      val whole = splitCommands(command) { wholeAction(it) }
+                      whole.flatMap { piece -> splitBare(piece) { quickCommand(it) != null || canOpen(it) } }
+                  }
                   if (parts.size > 1 && (key.isEmpty() || parts.all { onPhone(it) })) {
                       runSteps(parts, false)
                       return
@@ -1333,7 +1484,11 @@ jobs:
                   return has(name, "कैमरा", "camera", "सेटिंग", "setting") || appPackage(name) != null
               }
 
-              private fun onPhone(c: String) = quickCommand(c) != null || canOpen(c) || isLocal(c)
+              private fun onPhone(c: String) = quickCommand(c) != null || canOpen(c) || isLocal(c) || isLockPhone(c) ||
+                  photoChoice(c) != null || isShowPhoto(c) || isScreenTime(c)
+
+              private fun wholeAction(c: String) = quickCommand(c) != null || canOpen(c) ||
+                  (parseMessage(c) == null && endsLikeAction(c) && onPhone(c))
 
               private fun remember(command: String) {
                   deviceOf(command)?.let { lastDevice = it; deviceAt = SystemClock.elapsedRealtime() }
@@ -1373,9 +1528,20 @@ jobs:
                   }.start()
               }
 
+              private fun startEmergency() {
+                  val problem = Emergency.start(this)
+                  if (problem != null) {
+                      reply(problem)
+                      return
+                  }
+                  // Say nothing now; the service reports once the SMS has gone
+                  activeUntil = 0L
+                  finishCommand()
+              }
+
               private fun runSteps(list: List<String>, direct: Boolean) {
                   steps.clear()
-                  steps.addAll(list.take(5))
+                  steps.addAll(list.take(8))
                   stepsFromAi = direct
                   runStep()
               }
@@ -1473,7 +1639,7 @@ jobs:
                               tts.stop()
                               stopWake()
                               if (wantSpeaker) {
-                                  handler.postDelayed({ speaker() }, 1800)
+                                  handler.postDelayed({ speaker() }, 1500)
                               }
                           }
                           TelephonyManager.EXTRA_STATE_IDLE -> {
@@ -1503,14 +1669,19 @@ jobs:
                   wake(pick("बॉस, $who का कॉल आ रहा है", "Boss, $who is calling", "বছ, $who ৰ কল আহিছে"))
               }
 
+              // Tries for some seconds, because the call screen can take time to appear
               @Suppress("DEPRECATION")
-              private fun speaker() {
+              private fun speaker(left: Int = 6, pressed: Boolean = false) {
                   if (!inCall || !wantSpeaker) return
                   val audio = getSystemService(AUDIO_SERVICE) as AudioManager
                   if (audio.isSpeakerphoneOn) return
-                  if (ScreenService.instance?.click("speaker", "speakerphone", "hands-free", "handsfree", "स्पीकर") == true) return
-                  audio.mode = AudioManager.MODE_IN_CALL
-                  audio.isSpeakerphoneOn = true
+                  // The button is pressed only once, or a second press would switch it off again
+                  val now = pressed || ScreenService.instance?.pressSpeaker() == true
+                  if (!now || left <= 1) {
+                      audio.mode = AudioManager.MODE_IN_CALL
+                      audio.isSpeakerphoneOn = true
+                  }
+                  if (left > 1) handler.postDelayed({ speaker(left - 1, now) }, 1500)
               }
 
               @Suppress("DEPRECATION")
@@ -1684,13 +1855,35 @@ jobs:
                               !has(head, "एसएमएस", "sms"))
                           return
                       }
+                      if (isLockPhone(command)) {
+                          if (Build.VERSION.SDK_INT >= 28) screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) }
+                          else reply("इस phone में lock नहीं कर सकता")
+                          return
+                      }
+                      val photo = photoChoice(command)
+                      if (photo != null) {
+                          openPhoto(photo == "selfie", wantsToSee(command))
+                          return
+                      }
+                      if (isShowPhoto(command)) {
+                          openPhoto(front = false, show = true, last = true)
+                          return
+                      }
+                      if (isScreenTime(command)) {
+                          screenTime(command)
+                          return
+                      }
+                      if (command in listOf("गाना चलाओ", "म्यूजिक चलाओ", "म्यूज़िक चलाओ", "गाना शुरू करो", "गाना बजाओ")) {
+                          playOnPhone("")
+                          return
+                      }
                       if (isMobileData(command)) {
                           cannot("मोबाइल डाटा चालू और बंद करना")
                           return
                       }
                       val song = songQuery(command)
                       if (song != null) {
-                          playOnYoutube(song)
+                          if (has(command, "यूट्यूब", "youtube")) playOnYoutube(song) else playOnPhone(song)
                           return
                       }
                       if (guard(command) || latest(command) || apps(command) || maps(command) || more(command) || extra(command)) return
@@ -1754,6 +1947,7 @@ jobs:
                       has(command, "यूट्यूब", "youtube") && has(command, " पर ", " पे ", "सर्च", "search", "खोज") -> {
                           val query = without(command, "यूट्यूब", "youtube", "पर", "पे", "सर्च", "search", "खोजो",
                               "करो", "चलाओ", "चला", "दो", "लगाओ", "on")
+                          quietForMedia()
                           start(Intent(Intent.ACTION_VIEW,
                               Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query))), "यूट्यूब")
                       }
@@ -1831,6 +2025,23 @@ jobs:
                       .putExtra(AlarmClock.EXTRA_HOUR, hour)
                       .putExtra(AlarmClock.EXTRA_MINUTES, minute)
                       .putExtra(AlarmClock.EXTRA_SKIP_UI, true), "अलार्म")
+              }
+
+              private fun screenTime(command: String) {
+                  if (!Settings.System.canWrite(this)) {
+                      reply("पहले Permissions में ब्राइटनेस की अनुमति दीजिए")
+                      return
+                  }
+                  val seconds = screenSeconds(command)
+                  if (seconds == null) {
+                      ask("स्क्रीन कितनी देर में बंद हो? 15 सेकंड से 30 मिनट तक बोलिए") { answer ->
+                          val said = screenSeconds(answer)
+                          if (said == null) reply("समय समझ नहीं आया") else screenTime("स्क्रीन टाइम $answer")
+                      }
+                      return
+                  }
+                  Settings.System.putInt(contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, seconds * 1000)
+                  reply(if (seconds < 60) "स्क्रीन टाइम $seconds सेकंड कर दिया" else "स्क्रीन टाइम ${seconds / 60} मिनट कर दिया")
               }
 
               private fun volume(up: Boolean) {
@@ -2010,6 +2221,24 @@ jobs:
                       while (node != null && !node.isClickable) node = node.parent
                       if (node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return true
                   }
+                  val box = android.graphics.Rect().also { target.getBoundsInScreen(it) }
+                  if (box.width() <= 0 || box.height() <= 0) return false
+                  val path = Path().apply { moveTo(box.exactCenterX(), box.exactCenterY()) }
+                  return dispatchGesture(GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build(), null, null)
+              }
+
+              // The speaker button on the call screen, found only inside the phone app
+              fun pressSpeaker(): Boolean {
+                  val app = activePackage()
+                  if (listOf("dialer", "incallui", "telecom", "phone", "contacts").none { app.contains(it) }) return false
+                  val target = all().firstOrNull { n ->
+                      val label = "${n.text ?: ""} ${n.contentDescription ?: ""} ${n.viewIdResourceName ?: ""}".lowercase()
+                      listOf("speaker", "स्पीकर", "hands-free", "handsfree", "hands free", "স্পীকাৰ").any { label.contains(it) }
+                  } ?: return false
+                  var node: AccessibilityNodeInfo? = target
+                  while (node != null && !node.isClickable) node = node.parent
+                  if (node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return true
                   val box = android.graphics.Rect().also { target.getBoundsInScreen(it) }
                   if (box.width() <= 0 || box.height() <= 0) return false
                   val path = Path().apply { moveTo(box.exactCenterX(), box.exactCenterY()) }
@@ -2244,6 +2473,7 @@ jobs:
           }
 
           private fun JarvisService.media(code: Int) {
+              if (code != KeyEvent.KEYCODE_MEDIA_PAUSE) quietForMedia()
               val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
               audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
               audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
@@ -2398,7 +2628,7 @@ jobs:
           <HH:MM> का अलार्म लगाओ   (24 hour clock)
           <number> मिनट का टाइमर लगाओ   (or सेकंड, or घंटे)
           <app name in English> खोलो
-          यूट्यूब पर <search words> चलाओ
+          यूट्यूब पर <search words> चलाओ   (only if the owner said YouTube)
           गूगल पर <search words> सर्च करो
           <label shown on screen> दबाओ
           लिखो <text>
@@ -2414,14 +2644,17 @@ jobs:
           याद रखो <fact>   (only when asked to remember) | क्या याद है | सब भूल जाओ
           सारे नोटिफिकेशन हटाओ | स्क्रीन रिकॉर्डिंग चालू करो | स्क्रीन रिकॉर्डिंग बंद करो | स्क्रीन समझाओ
           फोटो खींचो | सेल्फी लो | वीडियो रिकॉर्ड करो
-          गाना <song name> सुनाओ   (to play a particular song)
+          फोटो लो और दिखाओ | सेल्फी लो और दिखाओ | फोटो कैसा आया
+          स्क्रीन टाइम <number> मिनट करो   (display timeout; or सेकंड)
+          फोन लॉक करो
+          गाना <song name> सुनाओ   (to play a particular song; it plays from the phone, not YouTube)
           मिस्ड कॉल बताओ | वापस कॉल करो
           मौसम बताओ | <city in English> का मौसम बताओ
           <HH:MM> बजे <about> याद दिलाना   (24 hour clock)
           <number> मिनट बाद <about> याद दिलाना
           Write <name> in English letters, as it would be saved in contacts. Keep <message> and <text> in the speaker's own language.
           If they ask for several actions in one go, set "commands" to a list of these forms in the order wanted, and "command" to "".
-          You are Jarvis. If asked who made you, say: मुझे प्रयास कुमार कलिता ने बनाया है, और वही मेरे बॉस हैं. This is version 11.
+          You are Jarvis. If asked who made you, say: मुझे प्रयास कुमार कलिता ने बनाया है, और वही मेरे बॉस हैं. This is version 11.1.
           A request to send a message is always a command, never something to answer yourself.
           If they ask for a phone action that none of the forms above can do, set "command" to "", "say" to "" and add "wish": a few Hindi words naming the missing ability.
           Never add an action, name, number or message they did not ask for.
@@ -2922,6 +3155,8 @@ jobs:
               fun facts(c: Context): List<String> = read(c, "facts")
               fun history(c: Context): List<String> = read(c, "history")
               fun remove(c: Context, fact: String) = write(c, "facts", read(c, "facts") - fact)
+              fun removeFacts(c: Context, chosen: Set<String>) = write(c, "facts", read(c, "facts").filter { it !in chosen })
+              fun removeHistory(c: Context, chosen: Set<String>) = write(c, "history", read(c, "history").filter { it !in chosen })
               fun isSecret(text: String) = secret.containsMatchIn(text)
               fun isPrivate(text: String) =
                   Regex("otp|password|cvv|upi pin|ओटीपी|पासवर्ड", RegexOption.IGNORE_CASE).containsMatchIn(text)
@@ -3212,8 +3447,8 @@ jobs:
                       "I was made by Prayash Kumar Kalita, and he is my boss",
                       "মোক প্ৰয়াস কুমাৰ কলিতাই বনাইছে, আৰু তেওঁৱেই মোৰ বছ"))
                   isVersion(command) -> reply(
-                      "यह वर्जन 11 है। इसमें मैसेज और आम काम जल्दी होना, एक साथ दो काम, यूट्यूब पर गाना चलाना, " +
-                      "नई सेटिंग्स, रखवाली के विकल्प, ऐप लॉक और अबाउट पेज नया है")
+                      "यह वर्जन 11.1 है। इसमें इमरजेंसी मोड, आगे और पीछे के कैमरे से फोटो, स्क्रीन टाइम बदलना, " +
+                      "फोन के म्यूजिक ऐप में गाना और मेमोरी चुनकर मिटाना नया है")
                   else -> return false
               }
               return true
@@ -3508,6 +3743,7 @@ jobs:
           // Search or play something inside another app. Returns false if the command is something else.
           fun JarvisService.apps(command: String): Boolean {
               if (isFirst(command)) {
+                  quietForMedia()
                   screen { if (!it.openFirst()) reply("पहला नतीजा नहीं मिला") }
                   return true
               }
@@ -3521,8 +3757,11 @@ jobs:
                   has(spoken, "मैप", "map") -> view("https://www.google.com/maps/search/?api=1&query=" + Uri.encode(query),
                       "com.google.android.apps.maps", "मैप")
                   has(spoken, "यूट्यूब म्यूजिक", "youtube music") && app != null -> inside(app, query, play)
-                  has(spoken, "यूट्यूब", "youtube") -> view("https://www.youtube.com/results?search_query=" + Uri.encode(query),
-                      "com.google.android.youtube", "यूट्यूब")
+                  has(spoken, "यूट्यूब", "youtube") -> {
+                      quietForMedia()
+                      view("https://www.youtube.com/results?search_query=" + Uri.encode(query),
+                          "com.google.android.youtube", "यूट्यूब")
+                  }
                   has(spoken, "गूगल", "google", "क्रोम", "chrome") && !has(spoken, "play", "प्ले") ->
                       view("https://www.google.com/search?q=" + Uri.encode(query), app, "गूगल")
                   has(spoken, "प्ले स्टोर", "play store") -> view("market://search?q=" + Uri.encode(query), "com.android.vending", "प्ले स्टोर")
@@ -3538,6 +3777,7 @@ jobs:
 
           private fun JarvisService.inside(app: String, query: String, play: Boolean) {
               if (play) {
+                  quietForMedia()
                   try {
                       startActivity(Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage(app)
                           .putExtra(SearchManager.QUERY, query).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -4302,7 +4542,7 @@ jobs:
               for (join in Regex(strongJoin.pattern + "|" + softJoin.pattern).findAll(c)) {
                   val first = clean(c.substring(0, join.range.first))
                   val rest = clean(c.substring(join.range.last + 1))
-                  if (first.isNotEmpty() && rest.isNotEmpty() && simple(first))
+                  if (first.isNotEmpty() && rest.isNotEmpty() && !rest.startsWith("दिखा") && simple(first))
                       return listOf(first) + splitCommands(rest, simple)
               }
               if (c.contains(" को ") || c.contains(" कि ")) return listOf(c)
@@ -4407,9 +4647,11 @@ jobs:
               try {
                   startActivity(search)
               } catch (e: Exception) {
+                  quietForMedia()
                   start(search.setPackage(null), "यूट्यूब")
                   return
               }
+              quietForMedia()
               if (ScreenService.instance == null || locked()) {
                   reply("खोज दिया है। अपने आप चलाने के लिए स्क्रीन कंट्रोल चालू रखिए")
                   return
@@ -4533,6 +4775,800 @@ jobs:
               }
 
               fun matches(code: String) = available() && hash(code.trim(), BossKey.SALT) == BossKey.HASH
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Emergency.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.Manifest
+          import android.app.Activity
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.content.pm.PackageManager
+          import android.content.pm.ServiceInfo
+          import android.graphics.Color
+          import android.location.Location
+          import android.location.LocationListener
+          import android.location.LocationManager
+          import android.net.Uri
+          import android.os.BatteryManager
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.os.PowerManager
+          import android.os.SystemClock
+          import android.os.Vibrator
+          import android.telephony.SmsManager
+          import android.text.InputType
+          import android.view.Gravity
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          // Emergency mode: the owner's chosen people get a message and the location. Numbers stay on this phone.
+          object Emergency {
+              const val DAY = 24 * 60 * 60 * 1000L
+              const val EVERY = 15 * 60 * 1000L
+
+              private fun prefs(c: Context) = c.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+
+              // name to number
+              fun people(c: Context): List<Pair<String, String>> {
+                  val array = JSONArray(prefs(c).getString("sosPeople", "[]"))
+                  return List(array.length()) { array.getJSONObject(it).getString("name") to array.getJSONObject(it).getString("number") }
+              }
+
+              fun save(c: Context, list: List<Pair<String, String>>) {
+                  val array = JSONArray()
+                  list.forEach { array.put(JSONObject().put("name", it.first).put("number", it.second)) }
+                  prefs(c).edit().putString("sosPeople", array.toString()).apply()
+              }
+
+              fun callNumber(c: Context) = prefs(c).getString("sosCall", "") ?: ""
+              fun setCallNumber(c: Context, number: String) = prefs(c).edit().putString("sosCall", number).apply()
+              fun vibrateOnly(c: Context) = prefs(c).getBoolean("sosQuiet", false)
+              fun setVibrateOnly(c: Context, quiet: Boolean) = prefs(c).edit().putBoolean("sosQuiet", quiet).apply()
+
+              fun on(c: Context) = prefs(c).getLong("sosAt", 0L).let { it > 0 && System.currentTimeMillis() - it < DAY }
+
+              private fun owner(c: Context): String {
+                  val saved = prefs(c).getString("name", "").orEmpty()
+                  return if (c.boss()) "Prayash" else saved.ifEmpty { "mere owner" }
+              }
+
+              private fun now() = SimpleDateFormat("d MMM, h:mm a", Locale.US).format(Date())
+
+              private fun place(location: Location?): String {
+                  if (location == null) return "Location abhi nahi mili."
+                  val age = (System.currentTimeMillis() - location.time) / 60000
+                  val old = if (age >= 3) " ($age minute purani)" else ""
+                  return "Location$old: https://maps.google.com/?q=${location.latitude},${location.longitude}"
+              }
+
+              private fun battery(c: Context) = (c.getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
+                  .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+
+              fun firstText(c: Context, location: Location?) =
+                  "Main Jarvis, ${owner(c)} ka voice assistant. Boss abhi khatre mein hain, madad karo!\n${place(location)}\nTime: ${now()}"
+
+              fun updateText(c: Context, location: Location?) =
+                  "Jarvis: Boss ki nayi location.\n${place(location)}\nTime: ${now()}\nBattery: ${battery(c)}%"
+
+              const val SAFE = "Emergency band kar di hai. Boss ab theek hain."
+
+              // Why it cannot start, or null
+              fun missing(c: Context): String? = when {
+                  people(c).isEmpty() -> "पहले Emergency Mode वाले page पर number जोड़िए"
+                  !Pin.isSet(c) -> "पहले Emergency Mode वाले page पर PIN बनाइए"
+                  c.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED ->
+                      "पहले SMS की अनुमति दीजिए"
+                  else -> null
+              }
+
+              fun start(c: Context): String? {
+                  missing(c)?.let { return it }
+                  if (!on(c)) prefs(c).edit().putLong("sosAt", System.currentTimeMillis()).putBoolean("sosFirst", false)
+                      .putLong("sosNext", 0L).apply()
+                  c.startForegroundService(Intent(c, EmergencyService::class.java))
+                  return null
+              }
+
+              // Starts again if Android had closed it
+              fun restore(c: Context) {
+                  if (on(c) && !EmergencyService.running) try {
+                      c.startForegroundService(Intent(c, EmergencyService::class.java))
+                  } catch (e: Exception) {
+                  }
+              }
+
+              // Called only after the PIN
+              fun stop(c: Context) {
+                  prefs(c).edit().remove("sosAt").apply()
+                  c.stopService(Intent(c, EmergencyService::class.java))
+                  val app = c.applicationContext
+                  val list = people(app)
+                  list.forEach { sendSms(app, it.second, SAFE, null) }
+                  whatsappAll(app, list, SAFE) {}
+              }
+
+              fun sendSms(c: Context, number: String, text: String, sent: PendingIntent?): Boolean = try {
+                  @Suppress("DEPRECATION")
+                  val manager = SmsManager.getDefault()
+                  val parts = manager.divideMessage(text)
+                  val reports = if (sent == null) null else ArrayList(List(parts.size) { sent })
+                  manager.sendMultipartTextMessage(number, null, parts, reports, null)
+                  true
+              } catch (e: Exception) {
+                  false
+              }
+
+              // One chat after another; needs an unlocked phone and screen control
+              fun whatsappAll(c: Context, list: List<Pair<String, String>>, text: String, done: () -> Unit) {
+                  val person = list.firstOrNull()
+                  if (person == null || ScreenService.instance == null || c.locked() || !c.openWhatsapp(person.second, text)) {
+                      done()
+                      return
+                  }
+                  pressSend(5) { Handler(Looper.getMainLooper()).postDelayed({ whatsappAll(c, list.drop(1), text, done) }, 800) }
+              }
+          }
+
+          class EmergencyService : Service() {
+              companion object {
+                  @Volatile var running = false
+                  private const val SENT = "com.jarvis.app.SOS_SENT"
+              }
+
+              private val main = Handler(Looper.getMainLooper())
+              private var lock: PowerManager.WakeLock? = null
+              private var location: Location? = null
+              private var started = false
+              private var good = 0
+              private var told = false
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              private fun prefs() = getSharedPreferences("jarvis", MODE_PRIVATE)
+
+              private val listener = object : LocationListener {
+                  override fun onLocationChanged(found: Location) { keep(found) }
+                  @Deprecated("Deprecated in Java")
+                  override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                  override fun onProviderEnabled(provider: String) {}
+                  override fun onProviderDisabled(provider: String) {}
+              }
+
+              // Newer and not much rougher wins
+              private fun keep(found: Location) {
+                  val old = location
+                  if (old == null || found.accuracy <= old.accuracy + 50 || found.time - old.time > 120000) location = found
+              }
+
+              private val smsResult = object : BroadcastReceiver() {
+                  override fun onReceive(context: Context, intent: Intent) {
+                      if (resultCode == Activity.RESULT_OK) good++
+                  }
+              }
+
+              override fun onCreate() {
+                  super.onCreate()
+                  val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                  manager.createNotificationChannel(NotificationChannel("sos", "Emergency", NotificationManager.IMPORTANCE_LOW))
+                  val note = Notification.Builder(this, "sos")
+                      .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                      .setContentTitle("Jarvis")
+                      .setContentText("Emergency mode")
+                      .setContentIntent(PendingIntent.getActivity(this, 3, Intent(this, EmergencyActivity::class.java),
+                          PendingIntent.FLAG_IMMUTABLE))
+                      .setOngoing(true)
+                      .build()
+                  try {
+                      if (Build.VERSION.SDK_INT >= 29) startForeground(3, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                      else startForeground(3, note)
+                  } catch (e: Exception) {
+                      startForeground(3, note)
+                  }
+                  running = true
+                  lock = (getSystemService(POWER_SERVICE) as PowerManager)
+                      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:sos").also { it.acquire(Emergency.DAY) }
+                  if (Build.VERSION.SDK_INT >= 33) registerReceiver(smsResult, IntentFilter(SENT), Context.RECEIVER_NOT_EXPORTED)
+                  else registerReceiver(smsResult, IntentFilter(SENT))
+                  watch()
+              }
+
+              private fun watch() {
+                  if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+                  val places = getSystemService(LOCATION_SERVICE) as LocationManager
+                  for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                      try {
+                          places.getLastKnownLocation(provider)?.let { keep(it) }
+                          places.requestLocationUpdates(provider, 60000L, 0f, listener, Looper.getMainLooper())
+                      } catch (e: Exception) {
+                      }
+                  }
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  if (!Emergency.on(this)) {
+                      stopSelf()
+                      return START_NOT_STICKY
+                  }
+                  if (!started) {
+                      started = true
+                      if (!prefs().getBoolean("sosFirst", false)) waitForPlace(12) else schedule()
+                  }
+                  return START_STICKY
+              }
+
+              // Sends at once if the location is fresh, otherwise waits a few seconds for it
+              private fun waitForPlace(left: Int) {
+                  val found = location
+                  if (left <= 0 || (found != null && System.currentTimeMillis() - found.time < 120000)) first()
+                  else main.postDelayed({ waitForPlace(left - 1) }, 1000)
+              }
+
+              private fun first() {
+                  val list = Emergency.people(this)
+                  val text = Emergency.firstText(this, location)
+                  val report = PendingIntent.getBroadcast(this, 4, Intent(SENT).setPackage(packageName),
+                      PendingIntent.FLAG_IMMUTABLE)
+                  list.forEach { Emergency.sendSms(this, it.second, text, report) }
+                  prefs().edit().putBoolean("sosFirst", true).putLong("sosNext", System.currentTimeMillis() + Emergency.EVERY).apply()
+                  // Say what really happened once the SMS reports are in
+                  confirm(20)
+                  main.postDelayed({
+                      Emergency.whatsappAll(this, list, text) {
+                          main.postDelayed({ call() }, 500)
+                      }
+                  }, 3000)
+                  schedule()
+              }
+
+              // A slow network can take a while, so "sent" is said only after a report arrives
+              private fun confirm(left: Int) {
+                  if (good > 0) tell(true)
+                  else if (left <= 0) tell(false)
+                  else main.postDelayed({ confirm(left - 1) }, 1000)
+              }
+
+              private fun tell(sent: Boolean) {
+                  if (told) return
+                  told = true
+                  if (Emergency.vibrateOnly(this)) {
+                      @Suppress("DEPRECATION")
+                      (getSystemService(VIBRATOR_SERVICE) as Vibrator).vibrate(
+                          if (sent) longArrayOf(0, 700, 300, 700) else longArrayOf(0, 150, 150, 150, 150, 150), -1)
+                  } else try {
+                      startService(Intent(this, JarvisService::class.java).setAction(JarvisService.SAY)
+                          .putExtra("text", if (sent) "भेज दिया बॉस" else "बॉस, SMS जाने की पुष्टि नहीं हुई"))
+                  } catch (e: Exception) {
+                  }
+              }
+
+              private fun call() {
+                  val number = Emergency.callNumber(this)
+                  if (number.isEmpty() || !Emergency.on(this) ||
+                      checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) return
+                  try {
+                      startActivity(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null))
+                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                  } catch (e: Exception) {
+                  }
+              }
+
+              private val tick = object : Runnable {
+                  override fun run() {
+                      val service = this@EmergencyService
+                      if (!Emergency.on(service)) {
+                          stopSelf()
+                          return
+                      }
+                      val next = prefs().getLong("sosNext", 0L)
+                      if (next > 0 && System.currentTimeMillis() >= next) {
+                          val text = Emergency.updateText(service, location)
+                          Emergency.people(service).forEach { Emergency.sendSms(service, it.second, text, null) }
+                          prefs().edit().putLong("sosNext", System.currentTimeMillis() + Emergency.EVERY).apply()
+                      }
+                      main.postDelayed(this, 30000)
+                  }
+              }
+
+              private fun schedule() {
+                  main.removeCallbacks(tick)
+                  main.postDelayed(tick, 30000)
+              }
+
+              override fun onDestroy() {
+                  running = false
+                  main.removeCallbacksAndMessages(null)
+                  try {
+                      (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(listener)
+                      unregisterReceiver(smsResult)
+                  } catch (e: Exception) {
+                  }
+                  lock?.let { if (it.isHeld) it.release() }
+                  super.onDestroy()
+              }
+          }
+
+          // The only way to stop emergency mode is the PIN
+          class EmergencyActivity : Activity() {
+              private var wrong = 0
+              private var wait = 0L
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  if (!Emergency.on(this)) {
+                      finish()
+                      return
+                  }
+                  val title = TextView(this).apply {
+                      text = Roman.of("Emergency mode चालू है\nबंद करने के लिए PIN")
+                      textSize = 20f
+                      gravity = Gravity.CENTER
+                      setTextColor(Color.WHITE)
+                  }
+                  val pin = EditText(this).apply {
+                      hint = "PIN"
+                      inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                      gravity = Gravity.CENTER
+                      setTextColor(Color.WHITE)
+                      setHintTextColor(Color.GRAY)
+                  }
+                  val ok = Button(this).apply {
+                      text = Roman.of("बंद करें")
+                      setOnClickListener {
+                          val typed = pin.text.toString()
+                          pin.setText("")
+                          when {
+                              SystemClock.elapsedRealtime() < wait -> title.text = Roman.of("थोड़ा रुकिए, फिर कोशिश करें")
+                              Pin.check(this@EmergencyActivity, typed) -> {
+                                  Emergency.stop(this@EmergencyActivity)
+                                  finish()
+                              }
+                              else -> {
+                                  wrong++
+                                  if (wrong % 5 == 0) wait = SystemClock.elapsedRealtime() + 30000
+                                  title.text = Roman.of("गलत PIN")
+                              }
+                          }
+                          Unit
+                      }
+                  }
+                  setContentView(LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setPadding(60, 60, 60, 60)
+                      setBackgroundColor(Color.rgb(20, 20, 30))
+                      addView(title)
+                      addView(pin, LinearLayout.LayoutParams(-1, -2))
+                      addView(ok, LinearLayout.LayoutParams(-1, -2))
+                  })
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Music.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.Manifest
+          import android.content.ContentUris
+          import android.content.Intent
+          import android.content.pm.ApplicationInfo
+          import android.content.pm.PackageManager
+          import android.media.AudioManager
+          import android.os.Build
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.MediaStore
+          import android.view.KeyEvent
+
+          // Songs are played only in the music app that came with the phone
+          private fun JarvisService.systemMusicApp(): String? {
+              val known = listOf("com.oppo.music", "com.heytap.music", "com.coloros.music", "com.android.music",
+                  "com.miui.player", "com.sec.android.app.music", "com.vivo.android.music", "com.google.android.music")
+              known.firstOrNull { packageManager.getLaunchIntentForPackage(it) != null }?.let { return it }
+              val music = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC)
+              return packageManager.queryIntentActivities(music, 0)
+                  .firstOrNull { it.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0 &&
+                      it.activityInfo.packageName != "com.google.android.apps.youtube.music" }
+                  ?.activityInfo?.packageName
+          }
+
+          // A song file on the phone whose name matches what was said, in Hindi or English letters
+          private fun JarvisService.findSong(spoken: String): Pair<Long, String>? {
+              fun sound(s: String): String {
+                  val latin = if (Build.VERSION.SDK_INT >= 29)
+                      android.icu.text.Transliterator.getInstance("Any-Latin").transliterate(s) else s
+                  return Names.skeleton(latin.replace(Regex("[_\\-.()\\[\\]]"), " "))
+              }
+              val wanted = sound(spoken)
+              if (wanted.replace(" ", "").length < 2) return null
+              val columns = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST)
+              var byArtist: Pair<Long, String>? = null
+              contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, columns, null, null, null)?.use {
+                  while (it.moveToNext()) {
+                      val title = it.getString(1) ?: continue
+                      if (" ${sound(title)} ".contains(" $wanted ")) return it.getLong(0) to title
+                      if (byArtist == null && " ${sound(it.getString(2).orEmpty())} ".contains(" $wanted "))
+                          byArtist = it.getLong(0) to title
+                  }
+              }
+              return byArtist
+          }
+
+          private fun JarvisService.pressPlay() {
+              val audio = getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
+              audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
+              audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY))
+          }
+
+          // An empty name means "play music"
+          fun JarvisService.playOnPhone(name: String) {
+              val app = systemMusicApp()
+              if (app == null) {
+                  reply("फोन का music app नहीं मिला")
+                  return
+              }
+              if (name.isNotEmpty() && checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                  reply("गाना ढूँढने के लिए Permissions में storage की अनुमति दीजिए")
+                  return
+              }
+              val launch = packageManager.getLaunchIntentForPackage(app)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              try {
+                  if (name.isEmpty()) {
+                      if (launch == null) {
+                          reply("music app नहीं खुला")
+                          return
+                      }
+                      startActivity(launch)
+                      // Listening would pause the music, so wait for the next "Jarvis"
+                      quietForMedia()
+                      Handler(Looper.getMainLooper()).postDelayed({ pressPlay() }, 2500)
+                      finishCommand()
+                      return
+                  }
+                  val song = findSong(name)
+                  if (song == null) {
+                      reply("$name गाना फोन में नहीं मिला। YouTube पर सुनना हो तो बोलिए, YouTube पर $name चलाओ")
+                      return
+                  }
+                  val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, song.first)
+                  val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "audio/*").setPackage(app)
+                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                  try {
+                      startActivity(view)
+                  } catch (e: Exception) {
+                      startActivity(Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage(app)
+                          .putExtra(android.app.SearchManager.QUERY, song.second).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                  }
+                  quietForMedia()
+                  finishCommand()
+              } catch (e: Exception) {
+                  reply("music app में गाना नहीं चल पाया")
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Photo.kt <<'EOF'
+          @file:Suppress("DEPRECATION")
+
+          package com.jarvis.app
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.ContentValues
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.graphics.Color
+          import android.graphics.Matrix
+          import android.hardware.Camera
+          import android.net.Uri
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.MediaStore
+          import android.view.Gravity
+          import android.view.SurfaceHolder
+          import android.view.SurfaceView
+          import android.view.WindowManager
+          import android.widget.FrameLayout
+          import android.widget.ImageView
+          import android.widget.TextView
+          import android.widget.Toast
+
+          // Takes one photo with the chosen camera. The preview is always on screen.
+          class PhotoActivity : Activity(), SurfaceHolder.Callback {
+              private val main = Handler(Looper.getMainLooper())
+              private var camera: Camera? = null
+              private var surface: SurfaceHolder? = null
+              private var turn = 90
+              private var done = false
+
+              private fun front() = intent.getBooleanExtra("front", false)
+              private fun show() = intent.getBooleanExtra("show", false)
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  if (intent.getBooleanExtra("last", false)) {
+                      val last = getSharedPreferences("jarvis", MODE_PRIVATE).getString("photo", "") ?: ""
+                      if (last.isEmpty()) end("अभी कोई photo नहीं ली") else picture(Uri.parse(last))
+                      return
+                  }
+                  if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(arrayOf(Manifest.permission.CAMERA), 3)
+                      return
+                  }
+                  preview()
+              }
+
+              override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+                  if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) preview() else end("कैमरा की अनुमति नहीं मिली")
+              }
+
+              private fun preview() {
+                  val view = SurfaceView(this)
+                  view.holder.addCallback(this)
+                  setContentView(FrameLayout(this).apply {
+                      setBackgroundColor(Color.BLACK)
+                      addView(view)
+                  })
+              }
+
+              override fun surfaceCreated(holder: SurfaceHolder) {
+                  surface = holder
+                  start()
+              }
+
+              override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+
+              override fun surfaceDestroyed(holder: SurfaceHolder) {
+                  surface = null
+                  release()
+              }
+
+              private fun start() {
+                  val holder = surface ?: return
+                  if (camera != null || done) return
+                  val wanted = if (front()) Camera.CameraInfo.CAMERA_FACING_FRONT else Camera.CameraInfo.CAMERA_FACING_BACK
+                  val info = Camera.CameraInfo()
+                  val id = (0 until Camera.getNumberOfCameras()).firstOrNull {
+                      Camera.getCameraInfo(it, info)
+                      info.facing == wanted
+                  }
+                  if (id == null) return end("यह कैमरा नहीं मिला")
+                  try {
+                      Camera.getCameraInfo(id, info)
+                      val opened = Camera.open(id)
+                      camera = opened
+                      turn = info.orientation
+                      val parameters = opened.parameters
+                      parameters.supportedPictureSizes.filter { it.width <= 3300 }.maxByOrNull { it.width * it.height }
+                          ?.let { parameters.setPictureSize(it.width, it.height) }
+                      if (parameters.supportedFocusModes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))
+                          parameters.focusMode = Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE
+                      parameters.setRotation(turn)
+                      opened.parameters = parameters
+                      opened.setDisplayOrientation(if (front()) (360 - turn) % 360 else turn)
+                      opened.setPreviewDisplay(holder)
+                      opened.startPreview()
+                  } catch (e: Exception) {
+                      return end("कैमरा नहीं खुला")
+                  }
+                  // A moment for focus and light
+                  main.postDelayed({ take() }, 2000)
+              }
+
+              private fun take() {
+                  try {
+                      camera?.takePicture(null, null) { data, _ -> save(data) }
+                  } catch (e: Exception) {
+                      end("photo नहीं ली जा सकी")
+                  }
+              }
+
+              private fun save(data: ByteArray) {
+                  done = true
+                  release()
+                  val values = ContentValues().apply {
+                      put(MediaStore.Images.Media.DISPLAY_NAME, "Jarvis_${System.currentTimeMillis()}.jpg")
+                      put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                      if (android.os.Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.RELATIVE_PATH, "DCIM/Jarvis")
+                  }
+                  val uri = try {
+                      contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)?.also { uri ->
+                          contentResolver.openOutputStream(uri)?.use { it.write(data) }
+                      }
+                  } catch (e: Exception) {
+                      null
+                  }
+                  if (uri == null) return end("photo save नहीं हुई")
+                  getSharedPreferences("jarvis", MODE_PRIVATE).edit().putString("photo", uri.toString()).apply()
+                  if (show()) picture(uri) else end("photo ले ली")
+              }
+
+              private fun picture(uri: Uri) {
+                  done = true
+                  val bitmap = try {
+                      val options = BitmapFactory.Options().apply { inSampleSize = 3 }
+                      val raw = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+                      val angle = contentResolver.openInputStream(uri)?.use {
+                          when (android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
+                              6 -> 90f
+                              3 -> 180f
+                              8 -> 270f
+                              else -> 0f
+                          }
+                      } ?: 0f
+                      raw?.let { Bitmap.createBitmap(it, 0, 0, it.width, it.height, Matrix().apply { postRotate(angle) }, true) }
+                  } catch (e: Exception) {
+                      null
+                  }
+                  if (bitmap == null) return end("photo नहीं खुली")
+                  setContentView(FrameLayout(this).apply {
+                      setBackgroundColor(Color.BLACK)
+                      addView(ImageView(context).apply { setImageBitmap(bitmap) })
+                      addView(TextView(context).apply {
+                          text = Roman.of("बंद करने के लिए छूइए")
+                          setTextColor(Color.WHITE)
+                          gravity = Gravity.CENTER
+                          setPadding(0, 0, 0, 60)
+                      }, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+                      setOnClickListener { finish() }
+                  })
+              }
+
+              private fun end(message: String) {
+                  done = true
+                  Toast.makeText(this, Roman.of(message), Toast.LENGTH_LONG).show()
+                  finish()
+              }
+
+              private fun release() {
+                  main.removeCallbacksAndMessages(null)
+                  camera?.release()
+                  camera = null
+              }
+
+              override fun onPause() {
+                  release()
+                  super.onPause()
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  start()
+              }
+
+              // A new request while a photo is on screen starts again
+              override fun onNewIntent(intent: Intent) {
+                  super.onNewIntent(intent)
+                  setIntent(intent)
+                  recreate()
+              }
+          }
+
+          fun JarvisService.openPhoto(front: Boolean, show: Boolean, last: Boolean = false) {
+              if (locked()) {
+                  reply("पहले फोन unlock कीजिए")
+                  return
+              }
+              try {
+                  startActivity(Intent(this, PhotoActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      .putExtra("front", front).putExtra("show", show).putExtra("last", last))
+              } catch (e: Exception) {
+                  reply("कैमरा नहीं खुला")
+                  return
+              }
+              // Wait for the photo before listening again
+              hold()
+              Handler(Looper.getMainLooper()).postDelayed({ finishCommand() }, if (last) 1500 else 4500)
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Voice111.kt <<'EOF'
+          package com.jarvis.app
+
+          // Sentences added in version 11.1. Plain functions, so they can be checked on their own.
+
+          private fun words(c: String) = c.replace(Regex("[,.!?।]"), " ").split(" ").filter { it.isNotEmpty() }
+
+          private val lockWords = setOf("लॉक", "लोक", "लाक", "lock")
+          private val lockFill = setOf("करो", "कर", "दो", "दीजिए", "करें", "कीजिए", "karo", "kar", "do", "फोन", "फ़ोन", "phone",
+              "स्क्रीन", "screen", "the", "my", "मेरा", "मोबाइल", "mobile", "को", "अब", "प्लीज", "please")
+
+          fun isLockPhone(c: String): Boolean {
+              val w = words(c)
+              return w.any { it in lockWords } && w.all { it in lockWords || it in lockFill }
+          }
+
+          // "selfie" for the front camera, "back" for the other, null if this is not about taking a photo
+          fun photoChoice(c: String): String? {
+              if (listOf(" को ", " कि ", "लिखो", "मैसेज", "रिकॉर्ड", "वीडियो", "video").any { c.contains(it) }) return null
+              val selfie = listOf("सेल्फी", "सेल्फ़ी", "selfie").any { c.contains(it) }
+              val photo = listOf("फोटो", "फ़ोटो", "photo", "पिक्चर", "तस्वीर", "picture").any { c.contains(it) }
+              if (!selfie && !photo) return null
+              val take = Regex("(?:^| )(?:लो|ले लो|ले|लें|लीजिए|खींचो|खीचो|खींच|खीच|क्लिक|निकालो|lo|le lo|khicho|kheencho|click|take)(?: |$)")
+              if (!take.containsMatchIn(c)) return null
+              return if (selfie) "selfie" else "back"
+          }
+
+          fun wantsToSee(c: String) = listOf("दिखाओ", "दिखा दो", "दिखाइए", "कैसा आया", "कैसी आई", "dikhao", "show").any { c.contains(it) }
+
+          // Only about the photo just taken: "दिखाओ कैसा आया"
+          fun isShowPhoto(c: String): Boolean {
+              if (c.contains(" को ") || words(c).size > 6) return false
+              if (listOf("गैलरी", "gallery", " में ", " की ").any { c.contains(it) }) return false
+              if (photoChoice(c) != null) return false
+              return listOf("कैसा आया", "कैसी आई", "कैसा आया है").any { c.contains(it) } ||
+                  (wantsToSee(c) && listOf("फोटो", "फ़ोटो", "photo", "सेल्फी", "selfie").any { c.contains(it) })
+          }
+
+          private val numberWords = mapOf("एक" to 1, "दो" to 2, "तीन" to 3, "चार" to 4, "पांच" to 5, "पाँच" to 5, "छह" to 6,
+              "दस" to 10, "पंद्रह" to 15, "बीस" to 20, "तीस" to 30, "आधा" to 30, "one" to 1, "two" to 2, "five" to 5,
+              "ten" to 10, "thirty" to 30)
+
+          fun isScreenTime(c: String) = !c.contains(" को ") && !c.contains(" कि ") &&
+              listOf("स्क्रीन टाइम", "स्क्रीन टाईम", "टाइमआउट", "टाइम आउट", "screen time", "screen timeout", "timeout",
+                  "स्क्रीन ऑफ टाइम", "स्क्रीन बंद होने", "screen off time").any { c.contains(it) }
+
+          // The new display timeout in seconds, null if no time was said
+          fun screenSeconds(c: String): Int? {
+              val w = words(c)
+              val amount = w.firstNotNullOfOrNull { it.toIntOrNull() } ?: w.firstNotNullOfOrNull {
+                  // "कर दो" is not the number two
+                  if (it == "दो" && !Regex("दो (?:मिनट|सेकंड|सेकेंड)").containsMatchIn(c)) null else numberWords[it]
+              } ?: return null
+              val minutes = listOf("मिनट", "minute", "min").any { c.contains(it) }
+              val seconds = listOf("सेकंड", "सेकेंड", "second", "sec").any { c.contains(it) }
+              if (!minutes && !seconds) return null
+              // "आधा मिनट" is thirty seconds
+              if (c.contains("आधा")) return 30
+              val total = if (minutes) amount * 60 else amount
+              return total.takeIf { it in 15..1800 }
+          }
+
+          fun isEmergencyStart(c: String): Boolean {
+              if (c.contains(" को ") || c.contains(" कि ")) return false
+              val emergency = listOf("इमरजेंसी", "इमर्जेंसी", "एमरजेंसी", "एमर्जेंसी", "इमरजेन्सी", "emergency", "आपातकाल").any { c.contains(it) }
+              val start = listOf("एक्टिव", "एक्टिवेट", "ऐक्टिव", "active", "activate", "चालू", "ऑन", "शुरू").any { c.contains(it) } ||
+                  words(c).contains("on")
+              return emergency && start && !listOf("बंद", "ऑफ", "off", "stop", "क्या", "कैसे").any { c.contains(it) }
+          }
+
+          fun isEmergencyStop(c: String) = listOf("इमरजेंसी", "इमर्जेंसी", "एमरजेंसी", "emergency").any { c.contains(it) } &&
+              listOf("बंद", "ऑफ", "off", "stop").any { c.contains(it) }
+
+          private val actionEnd = Regex("(?:करो|कर दो|खोलो|खोल दो|चलाओ|बजाओ|लगाओ|लो|ले लो|खींचो|बताओ|बढ़ाओ|कम करो|होम|पीछे|on|off)$")
+
+          // Whether a piece of a sentence is a whole action by itself
+          fun endsLikeAction(c: String) = actionEnd.containsMatchIn(c)
+
+          // "टॉर्च जलाओ ब्लूटूथ ऑन करो" said without "और": split only if every piece is a simple action
+          fun splitBare(c: String, simple: (String) -> Boolean): List<String> {
+              for (m in Regex("(?:करो|कर दो|खोलो|जलाओ|बुझाओ|बढ़ाओ) ").findAll(c)) {
+                  val first = c.substring(0, m.range.last).trim()
+                  val rest = c.substring(m.range.last + 1).trim()
+                  if (rest.isEmpty() || !simple(first)) continue
+                  val tail = splitBare(rest, simple)
+                  if (tail.all { simple(it) }) return listOf(first) + tail
+              }
+              return listOf(c)
           }
           EOF
           mkdir -p app/src/main/assets
