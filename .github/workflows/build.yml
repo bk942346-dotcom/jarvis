@@ -54,8 +54,8 @@ jobs:
                   applicationId 'com.jarvis.app'
                   minSdk 26
                   targetSdk 34
-                  versionCode 12
-                  versionName '11.1'
+                  versionCode 14
+                  versionName '11.2.1'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -99,6 +99,8 @@ jobs:
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
               <uses-feature android:name="android.hardware.camera" android:required="false" />
               <uses-feature android:name="android.hardware.telephony" android:required="false" />
               <queries>
@@ -115,6 +117,21 @@ jobs:
                   </intent>
                   <intent>
                       <action android:name="android.intent.action.TTS_SERVICE" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.HOME" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.APP_GALLERY" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.APP_CONTACTS" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.DIAL" />
                   </intent>
               </queries>
               <application
@@ -167,6 +184,16 @@ jobs:
                           <action android:name="android.service.notification.NotificationListenerService" />
                       </intent-filter>
                   </service>
+                  <activity android:name=".StudySiteActivity" android:exported="false"
+                      android:configChanges="orientation|screenSize|keyboardHidden" />
+                  <receiver android:name=".StudyReceiver" android:exported="false" />
+                  <receiver android:name=".JarvisAdmin" android:exported="true"
+                      android:permission="android.permission.BIND_DEVICE_ADMIN">
+                      <meta-data android:name="android.app.device_admin" android:resource="@xml/device_admin" />
+                      <intent-filter>
+                          <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+                      </intent-filter>
+                  </receiver>
               </application>
           </manifest>
           EOF
@@ -199,6 +226,8 @@ jobs:
           import android.widget.SeekBar
           import android.widget.TextView
           import android.widget.Toast
+          import android.graphics.Typeface
+          import android.os.Build
 
           class MainActivity : Activity() {
               private val permissions = arrayOf(
@@ -207,7 +236,19 @@ jobs:
                   Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_CONTACTS,
                   Manifest.permission.WRITE_CONTACTS, Manifest.permission.CAMERA, Manifest.permission.READ_EXTERNAL_STORAGE
               )
-              private val cyan = Color.rgb(60, 200, 255)
+              private val cyan: Int get() = if (day()) Color.rgb(0, 105, 160) else Color.rgb(60, 200, 255)
+
+              // Dark mode is the first look; Day mode is for daytime and can be chosen in Settings
+              private fun day() = getSharedPreferences("jarvis", MODE_PRIVATE).getString("theme", "dark") == "day"
+              private fun ink() = if (day()) Color.rgb(15, 25, 45) else Color.WHITE
+              private fun warn() = if (day()) Color.rgb(170, 90, 0) else Color.YELLOW
+              private fun btnColor(selected: Boolean) = if (day()) (if (selected) Color.rgb(170, 225, 210) else Color.rgb(222, 234, 250))
+                  else (if (selected) Color.rgb(20, 100, 90) else Color.rgb(18, 40, 70))
+              private fun cardColor() = if (day()) Color.rgb(235, 242, 252) else Color.rgb(10, 20, 40)
+              private fun mix(a: Int, b: Int, t: Float): Int = Color.rgb(
+                  (Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(),
+                  (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(),
+                  (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt())
               private val handler = Handler(Looper.getMainLooper())
               private lateinit var box: LinearLayout
               private var chat: TextView? = null
@@ -265,6 +306,8 @@ jobs:
                   when {
                       page == "home" || (appLocked() && !unlocked) -> finish()
                       page == "settings" -> open("home")
+                      page == "script" -> open("settings")
+                      page == "scriptedit" -> open("script")
                       page in listOf("versions", "tasks", "boss") -> open("about")
                       else -> open("settings")
                   }
@@ -299,16 +342,17 @@ jobs:
 
               // ---------- building blocks ----------
 
-              private fun shape(color: Int): GradientDrawable = GradientDrawable().apply {
-                  setColor(color)
-                  cornerRadius = 36f
-                  setStroke(2, cyan)
+              private fun shape(color: Int): GradientDrawable = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                  intArrayOf(color, mix(color, cyan, 0.18f))).apply {
+                  cornerRadius = 44f
+                  setStroke(3, cyan)
               }
 
-              private fun text(value: String, size: Float = 16f, color: Int = Color.WHITE): TextView = TextView(this).apply {
+              private fun text(value: String, size: Float = 16f, color: Int = ink()): TextView = TextView(this).apply {
                   this.text = Roman.of(value)
                   textSize = size
                   setTextColor(color)
+                  typeface = if (size >= 18f) Typeface.DEFAULT_BOLD else Typeface.create("sans-serif-medium", Typeface.NORMAL)
                   setPadding(8, 18, 8, 8)
                   box.addView(this, LinearLayout.LayoutParams(-1, -2))
               }
@@ -318,17 +362,18 @@ jobs:
                       this.text = Roman.of(if (selected) "✓  $label" else label)
                       textSize = 16f
                       isAllCaps = false
-                      setTextColor(Color.WHITE)
+                      setTextColor(ink())
+                      typeface = Typeface.DEFAULT_BOLD
                       setOnClickListener { action() }
                   }
-                  view.background = shape(if (selected) Color.rgb(20, 100, 90) else Color.rgb(18, 40, 70))
+                  view.background = shape(btnColor(selected))
                   box.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 14 })
               }
 
               private fun input(hintText: String, value: String): EditText = EditText(this).apply {
                   hint = Roman.of(hintText)
                   setText(value)
-                  setTextColor(Color.WHITE)
+                  setTextColor(ink())
                   setHintTextColor(Color.GRAY)
                   box.addView(this, LinearLayout.LayoutParams(-1, -2))
               }
@@ -369,10 +414,17 @@ jobs:
                       "versions" -> versionsPage()
                       "tasks" -> tasksPage()
                       "boss" -> bossPage()
+                      "study" -> studyPage()
+                      "script" -> scriptPage()
+                      "scriptedit" -> scriptEditPage()
+                      "privacy" -> privacyPage()
+                      "intro" -> introPage()
                       else -> homePage()
                   }
                   setContentView(ScrollView(this).apply {
-                      setBackgroundColor(Color.rgb(5, 10, 22))
+                      background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                          if (day()) intArrayOf(Color.rgb(248, 250, 255), Color.rgb(214, 228, 247))
+                          else intArrayOf(Color.rgb(3, 8, 20), Color.rgb(12, 28, 58)))
                       addView(box)
                   })
               }
@@ -388,8 +440,9 @@ jobs:
                       this.text = "⚙ Settings"
                       textSize = 14f
                       isAllCaps = false
-                      setTextColor(Color.WHITE)
-                      background = shape(Color.rgb(18, 40, 70))
+                      setTextColor(ink())
+                      background = shape(btnColor(false))
+                      typeface = Typeface.DEFAULT_BOLD
                       setPadding(30, 0, 30, 0)
                       setOnClickListener { open("settings") }
                   }
@@ -403,7 +456,7 @@ jobs:
                       AvatarView.state = "idle"
                   }
                   text("बातचीत", 18f, cyan)
-                  chat = text("", 15f).apply { background = shape(Color.rgb(10, 20, 40)); setPadding(30, 24, 30, 24) }
+                  chat = text("", 15f).apply { background = shape(cardColor()); setPadding(30, 24, 30, 24) }
                   seen = -1
                   drawChat()
                   button("बातचीत साफ करें") { Chat.clear(this) }
@@ -411,11 +464,17 @@ jobs:
 
               private fun settingsPage() {
                   text("Settings", 22f, cyan)
+                  button("📚 Study mode") { open("study") }
+                  button(if (day()) "🌙 Dark mode चालू करें" else "☀ Day mode चालू करें") {
+                      prefs().edit().putString("theme", if (day()) "dark" else "day").apply()
+                      open("settings")
+                  }
                   button("🌐 भाषा") { open("language") }
                   button("🙂 Face") { open("face") }
                   button("🗣 Voice") { open("voice") }
                   button("😴 Busy / सोने वाला mode") { open("away") }
                   button("🛡 Safe Mode") { open("guard") }
+                  button("🕵 Privacy mode") { open("privacy") }
                   button("🚨 Emergency Mode") { open("sos") }
                   button("🔒 App lock") { open("applock") }
                   button("⏱ सुनने का समय") { open("time") }
@@ -426,6 +485,8 @@ jobs:
                   if (boss()) button("💡 नए features") { open("wishes") }
                   button("❓ क्या क्या बोलें") { open("help") }
                   button("ℹ About") { open("about") }
+                  if (boss()) button("🙋 मेरा introduction") { open("intro") }
+                  if (boss()) button("🎬 Script") { open("script") }
               }
 
               private fun lockSettingPage() {
@@ -469,7 +530,7 @@ jobs:
 
               private fun aboutPage() {
                   text("About", 22f, cyan)
-                  text("J A R V I S  ·  Version 11.1")
+                  text("J A R V I S  ·  Version 11.2.1")
                   // Seven taps on the name lead to Boss mode, which needs the owner's code
                   text("Developed by Prayash Kumar Kalita").setOnClickListener {
                       if (++nameTaps >= 7) {
@@ -481,6 +542,7 @@ jobs:
                   if (boss()) text("Boss mode चालू है ✓", 14f, cyan)
                   button("हर version में क्या था") { open("versions") }
                   button("क्या क्या कर सकता हूँ") { open("tasks") }
+                  link("📸 Instagram · प्रयास कुमार कलिता", "https://www.instagram.com/zg__prayash__kumar__kalita")
               }
 
               private fun bossPage() {
@@ -524,8 +586,12 @@ jobs:
                   text("Versions", 20f, cyan)
                   val base = "https://github.com/bk942346-dotcom/jarvis/releases"
                   val all = listOf(
-                      Triple("11.1", "Emergency Mode, selfie और photo, screen time, phone के music app में गाना, memory चुनकर मिटाना, speaker और YouTube के सुधार",
+                      Triple("11.2.1", "Alarm बंद और delete, Flipkart और Meesho पर कीमत, group छोड़ना, मेरा introduction, कई script files, गलत unlock पर siren",
                           "latest/download/app-debug.apk"),
+                      Triple("11.2", "Study mode, WhatsApp call, YouTube channel का वीडियो, copy और paste, Script mode, Dark और Day mode",
+                          ""),
+                      Triple("11.1", "Emergency Mode, selfie और photo, screen time, phone के music app में गाना, memory चुनकर मिटाना, speaker और YouTube के सुधार",
+                          ""),
                       Triple("11", "मैसेज और आम काम फोन पर ही, दो काम एक साथ, YouTube पर गाना, नई settings, रखवाली के विकल्प, app lock, Boss mode",
                           "download/v11/app-debug.apk"),
                       Triple("10", "नए चेहरे, Google Maps, busy और सोने वाला mode, रखवाली, कई काम, logo", "download/v10/app-debug.apk"),
@@ -569,9 +635,279 @@ jobs:
                       "Screen समझाना · 'स्क्रीन समझाओ' · सिर्फ़ लिखावट, API key चाहिए",
                       "मौसम · 'मौसम बताओ' · internet चाहिए",
                       "याद रखना · 'याद रखो ...'",
-                      "बातचीत और खेल · 'पहेली पूछो' · API key और data चाहिए")
+                      "बातचीत और खेल · 'पहेली पूछो' · API key और data चाहिए",
+                      "Study mode · रोज़ 5 से 9 बजे सिर्फ़ Phone, Contacts, YouTube, WhatsApp, Gallery · हर 40 मिनट पर break · 'आज नहीं पढ़ूँगा' · नया, जाँचिए",
+                      "WhatsApp call · 'मम्मी को व्हाट्सएप पर कॉल करो' या 'नयन को वीडियो कॉल करो' · पहले पूछता है · नया",
+                      "YouTube channel · 'डिम्पू बरुआ का पॉपुलर वीडियो खोलो, लाइक करो और सब्सक्राइब करो, कमेंट भी करो' · कमेंट से पहले पूछता है · नया, जाँचिए",
+                      "Copy और paste · 'ये कॉपी करो', 'कॉपी करके व्हाट्सएप पर मम्मी को भेज दो', 'नोट पर पेस्ट करो' · नया",
+                      "Script mode (सिर्फ़ Boss) · Settings के नीचे Script बटन · कई script files · 'script mode चालू करो', 'वीडियो बन गया' · नया",
+                      "Alarm · 'अलार्म बंद करो' · '7 बजे का अलार्म डिलीट करो' · 'सारे अलार्म हटाओ' · नया, जाँचिए",
+                      "कीमत · 'फ्लिपकार्ट पर iPhone की कीमत बताओ' · 'मीशो पर कुर्ती का दाम देखो' · नया, जाँचिए",
+                      "Group छोड़ना · 'व्हाट्सएप पर Study group छोड़ दो' · पहले पूछता है · नया, जाँचिए",
+                      "Privacy mode · Settings में · गलत unlock की दो कोशिश पर siren · नया")
                   tasks.forEachIndexed { i, task -> text("${i + 1}. $task", 15f) }
               }
+
+              private fun hourName(h: Int): String = when {
+                  h == 0 -> "रात 12 बजे"
+                  h < 12 -> "सुबह $h बजे"
+                  h == 12 -> "दोपहर 12 बजे"
+                  h < 16 -> "दोपहर ${h - 12} बजे"
+                  h < 20 -> "शाम ${h - 12} बजे"
+                  else -> "रात ${h - 12} बजे"
+              }
+
+              private fun hourRow(label: String, value: Int, change: (Int) -> Unit) {
+                  val row = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
+                  fun small(sign: String, delta: Int) = Button(this).apply {
+                      this.text = sign
+                      textSize = 20f
+                      isAllCaps = false
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ink())
+                      background = shape(btnColor(false))
+                      setOnClickListener { change(value + delta) }
+                  }
+                  row.addView(TextView(this).apply {
+                      this.text = Roman.of(label + ": " + hourName(value))
+                      textSize = 16f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ink())
+                  }, LinearLayout.LayoutParams(0, -2, 1f))
+                  row.addView(small("−", -1), LinearLayout.LayoutParams(-2, -2).apply { marginStart = 12 })
+                  row.addView(small("+", 1), LinearLayout.LayoutParams(-2, -2).apply { marginStart = 12 })
+                  box.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 14 })
+              }
+
+              private fun studyPage() {
+                  text("📚 Study mode", 22f, cyan)
+                  text("पढ़ाई के समय सिर्फ़ Phone, Contacts, YouTube, WhatsApp और Gallery खुलते हैं, बाकी सब ऐप अपने आप बंद हो जाते हैं। " +
+                      "हर 40 मिनट पढ़ने पर 15 मिनट का break मिलता है।", 14f)
+                  text(Study.statusLine(this), 16f, cyan)
+                  if (ScreenService.instance == null) {
+                      text("⚠ स्क्रीन कंट्रोल बंद है। Permissions में चालू कीजिए, वरना ऐप बंद नहीं होंगे", 14f, warn())
+                  }
+                  val on = Study.enabled(this)
+                  button(if (on) "Study mode बंद करें" else "Study mode चालू करें", on) {
+                      when {
+                          !on -> {
+                              Study.setEnabled(this, true)
+                              open("study")
+                          }
+                          Study.fixed(this) -> toast("पढ़ाई के समय बंद नहीं होगा। 'आज नहीं पढ़ूँगा' दबाइए")
+                          else -> {
+                              Study.setEnabled(this, false)
+                              open("study")
+                          }
+                      }
+                  }
+                  if (on && Study.skippedToday(this)) {
+                      button("आज बंद है, फिर चालू करें") {
+                          Study.unskip(this)
+                          open("study")
+                      }
+                  } else if (on) {
+                      button("😴 आज नहीं पढ़ूँगा") {
+                          android.app.AlertDialog.Builder(this).setMessage(Roman.of("पक्का, आज नहीं पढ़ना है?"))
+                              .setPositiveButton(Roman.of("हाँ")) { _, _ ->
+                                  Study.skipToday(this)
+                                  open("study")
+                              }
+                              .setNegativeButton(Roman.of("नहीं"), null).show()
+                      }
+                  }
+                  if (Study.breakDue(this)) {
+                      button("☕ 15 मिनट का break लें") {
+                          Study.startBreak(this)
+                          open("study")
+                      }
+                  }
+
+                  text("🗓 किन दिनों में", 18f, cyan)
+                  val dayNames = listOf("रविवार", "सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार")
+                  dayNames.forEachIndexed { i, name ->
+                      tickBox(name, Study.dayOn(this, i)) { now ->
+                          if (Study.fixed(this)) {
+                              toast("पढ़ाई के समय बदलाव नहीं हो सकता")
+                              open("study")
+                          } else Study.setDay(this, i, now)
+                      }
+                  }
+                  text("⏰ समय", 18f, cyan)
+                  hourRow("शुरू", Study.startHour(this)) { v ->
+                      if (Study.fixed(this)) toast("पढ़ाई के समय बदलाव नहीं हो सकता")
+                      else {
+                          Study.setHours(this, v, Study.endHour(this))
+                          open("study")
+                      }
+                  }
+                  hourRow("खत्म", Study.endHour(this)) { v ->
+                      if (Study.fixed(this)) toast("पढ़ाई के समय बदलाव नहीं हो सकता")
+                      else {
+                          Study.setHours(this, Study.startHour(this), v)
+                          open("study")
+                      }
+                  }
+
+                  text("🏠 घर पर ही", 18f, cyan)
+                  text("घर की location सेट करने पर study mode सिर्फ़ घर पर चलेगा और घर से करीब 30 मीटर दूर जाते ही रुक जाएगा। " +
+                      "सही चलने के लिए phone की settings में Jarvis की location 'हमेशा' पर रखिए।", 14f)
+                  text(if (Study.homeSet(this)) "घर की location सेव है ✓" else "घर की location अभी सेव नहीं है", 14f, cyan)
+                  tickBox("घर पर ही चालू रखें", Study.homeRule(this)) { now ->
+                      when {
+                          Study.fixed(this) -> {
+                              toast("पढ़ाई के समय बदलाव नहीं हो सकता")
+                              open("study")
+                          }
+                          now && !Study.homeSet(this) -> {
+                              toast("पहले घर की location सेट कीजिए")
+                              open("study")
+                          }
+                          else -> Study.setHomeRule(this, now)
+                      }
+                  }
+                  button("📍 घर की location सेट करें (घर पर दबाइए)") {
+                      when {
+                          Study.fixed(this) -> toast("पढ़ाई के समय बदलाव नहीं हो सकता")
+                          !granted(Manifest.permission.ACCESS_FINE_LOCATION) ->
+                              requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), 5)
+                          else -> {
+                              toast("location ढूँढ रहा हूँ, 25 सेकंड तक रुकिए")
+                              Study.captureHome(this) { message ->
+                                  toast(message)
+                                  if (page == "study") open("study")
+                              }
+                          }
+                      }
+                  }
+                  button("🔐 Location 'हमेशा' की अनुमति (App settings)") {
+                      startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                  }
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      button("🔔 Break की notification की अनुमति") {
+                          requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 6)
+                      }
+                  }
+
+                  text("🌐 मेरी पढ़ाई की website", 18f, cyan)
+                  text("प्रयास सुबह गाइड", 15f)
+                  button("📖 Study guide खोलें") { startActivity(Intent(this, StudySiteActivity::class.java)) }
+                  text(Study.SITE, 13f, cyan)
+                  link("🔗 Browser में खोलें", Study.SITE)
+              }
+
+              private var editingScript = ""
+
+              private fun multiLine(field: android.widget.EditText) {
+                  field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                  field.minLines = 8
+                  field.gravity = Gravity.TOP
+                  field.background = shape(cardColor())
+                  field.setPadding(24, 24, 24, 24)
+              }
+
+              private fun scriptPage() {
+                  text("🎬 Script", 22f, cyan)
+                  if (!boss()) {
+                      text("यह सिर्फ़ Boss mode में चलता है")
+                      return
+                  }
+                  text("हर वीडियो की अलग script रखिए। script खोलने पर आप उसे बदल सकते हैं, नाम बदल सकते हैं या मिटा सकते हैं। " +
+                      "जिस पर ✓ है वही script mode में चलेगी।\n\nबोलिए: 'script mode चालू करो'। बंद करने के लिए: 'वीडियो बन गया'।", 14f)
+                  button("➕ नई script") {
+                      editingScript = ScriptMode.create(this)
+                      open("scriptedit")
+                  }
+                  val names = ScriptMode.names(this)
+                  if (names.isEmpty()) text("अभी कोई script नहीं है", 14f)
+                  val now = ScriptMode.current(this)
+                  for (name in names) {
+                      button(name, name == now) {
+                          editingScript = name
+                          open("scriptedit")
+                      }
+                  }
+                  text("ये scripts सिर्फ़ इसी फोन में रहती हैं, ऐप में कहीं नहीं जाती।", 13f)
+              }
+
+              private fun scriptEditPage() {
+                  text("✏ Script", 22f, cyan)
+                  if (!boss() || editingScript.isEmpty()) {
+                      open("script")
+                      return
+                  }
+                  text("हर लाइन ऐसे शुरू करें:\nBoss - आप जो बोलेंगे\nJarvis - Jarvis जो जवाब देगा", 14f)
+                  val nameBox = input("script का नाम", editingScript)
+                  val field = input("Boss - ...\nJarvis - ...", ScriptMode.read(this, editingScript))
+                  multiLine(field)
+                  button("💾 Save करें") {
+                      editingScript = ScriptMode.save(this, editingScript, nameBox.text.toString(), field.text.toString())
+                      toast("Script सेव हो गई")
+                      open("scriptedit")
+                  }
+                  button("✅ इसे चालू script बनाएँ") {
+                      editingScript = ScriptMode.save(this, editingScript, nameBox.text.toString(), field.text.toString())
+                      ScriptMode.setCurrent(this, editingScript)
+                      toast("अब यही script चलेगी")
+                      open("script")
+                  }
+                  button("🗑 मिटाएँ") {
+                      android.app.AlertDialog.Builder(this).setMessage(Roman.of("पक्का, यह script मिटानी है?"))
+                          .setPositiveButton(Roman.of("हाँ")) { _, _ ->
+                              ScriptMode.delete(this, editingScript)
+                              open("script")
+                          }
+                          .setNegativeButton(Roman.of("नहीं"), null).show()
+                  }
+              }
+
+              private fun introPage() {
+                  text("🙋 मेरा introduction", 22f, cyan)
+                  if (!boss()) {
+                      text("यह सिर्फ़ Boss mode में चलता है")
+                      return
+                  }
+                  text("कोई भी आपके बारे में पूछे (जैसे 'प्रयास कौन है', 'तुम्हारे बॉस कौन हैं', 'तुम्हें किसने बनाया') तो Jarvis सिर्फ़ नाम नहीं, यही पूरा introduction बोलेगा। " +
+                      "फोन नंबर या घर का पता मत लिखिए, क्योंकि यह दूसरों को भी सुनाई देगा।", 14f)
+                  val field = input("अपना introduction लिखिए", prefs().getString("owner_intro", "") ?: "")
+                  multiLine(field)
+                  button("💾 Save करें") {
+                      prefs().edit().putString("owner_intro", field.text.toString().trim()).apply()
+                      toast("Introduction सेव हो गया")
+                  }
+                  button("🗑 साफ करें (फिर सिर्फ़ नाम बताएगा)") {
+                      prefs().edit().remove("owner_intro").apply()
+                      open("intro")
+                  }
+              }
+
+              private fun privacyPage() {
+                  text("🕵 Privacy mode", 22f, cyan)
+                  text("कोई और आपका फोन खोलने की कोशिश करे और lock दो बार गलत डाले, तो तेज़ siren बजेगा। सही lock डालते ही siren रुक जाता है। " +
+                      "इसके लिए Jarvis को 'Device admin' बनाना पड़ता है।", 14f)
+                  val admin = Privacy.adminOn(this)
+                  text(if (admin) "Device admin: चालू ✓" else "Device admin: बंद", 15f, cyan)
+                  if (!admin) button("Device admin चालू करें") { Privacy.askAdmin(this) }
+                  val on = Privacy.sirenOn(this)
+                  button(if (on) "गलत unlock पर siren: चालू" else "गलत unlock पर siren चालू करें", on) {
+                      if (on) {
+                          prove("पहचान की जाँच") {
+                              Privacy.setSiren(this, false)
+                              open("privacy")
+                          }
+                      } else {
+                          Privacy.setSiren(this, true)
+                          if (!Privacy.adminOn(this)) Privacy.askAdmin(this)
+                          open("privacy")
+                      }
+                  }
+                  button("🔊 Siren टेस्ट (4 सेकंड)") { Privacy.test(this) }
+                  text("📷 Camera को चेहरे की पहचान से बंद रखना अगले version में आएगा।", 14f)
+              }
+
 
               private fun drawChat() {
                   seen = Chat.version
@@ -654,7 +990,7 @@ jobs:
                       box.addView(CheckBox(this).apply {
                           this.text = Roman.of(label)
                           textSize = 16f
-                          setTextColor(Color.WHITE)
+                          setTextColor(ink())
                           isChecked = Guard.watches(this@MainActivity, key)
                           setOnCheckedChangeListener { _, ticked -> prefs().edit().putBoolean(key, ticked).apply() }
                       }, LinearLayout.LayoutParams(-1, -2))
@@ -764,7 +1100,7 @@ jobs:
                   box.addView(CheckBox(this).apply {
                       this.text = Roman.of(label)
                       textSize = 15f
-                      setTextColor(Color.WHITE)
+                      setTextColor(ink())
                       isChecked = ticked
                       setOnCheckedChangeListener { _, now -> changed(now) }
                   }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 10 })
@@ -802,7 +1138,7 @@ jobs:
                   text("बोलिए: 'Jarvis', जवाब के बाद 'emergency mode active'.\n" +
                       "बिना पूछे चुने हुए numbers को SMS और WhatsApp पर message और location जाएगी, फिर हर 15 minute SMS, 24 घंटे तक।\n" +
                       "SMS का पैसा लग सकता है। WhatsApp के लिए phone unlock और screen control चाहिए। Location (GPS) चालू रखिए।", 14f)
-                  Emergency.missing(this)?.let { text("⚠ $it", 15f, Color.YELLOW) }
+                  Emergency.missing(this)?.let { text("⚠ $it", 15f, warn()) }
                   button("SMS और location की अनुमति दें") {
                       requestPermissions(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.ACCESS_FINE_LOCATION,
                           Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.CALL_PHONE), 4)
@@ -860,7 +1196,7 @@ jobs:
                   // Shown exactly as it will be sent
                   box.addView(TextView(this).apply {
                       this.text = Emergency.firstText(this@MainActivity, null).replace("Location abhi nahi mili.", "Location: (map link)")
-                      setTextColor(Color.LTGRAY)
+                      setTextColor(ink())
                   })
                   button("Test SMS भेजें") {
                       val list = Emergency.people(this)
@@ -890,7 +1226,8 @@ jobs:
                   text("नयन भाई को व्हाट्सएप पर बोल दो, ...\nगुवाहाटी जाने में कितना समय लगेगा\nपास में सैलून खोजो\n" +
                       "यूट्यूब खोलो फिर होम\nमैं बिजी हूँ · मैं फ्री हूँ\nरखवाली चालू करो\nब्राइटनेस ऑटो करो\nतुम्हें किसने बनाया\nCalling Nayan\nफोटो खींचो · सेल्फी लो\nकेसरिया गाना प्ले करो\nटॉर्च जलाओ और ब्लूटूथ ऑन करो\nपहेली पूछो\nस्क्रीन रिकॉर्डिंग चालू करो\n" +
                       "ब्लूटूथ चालू करो\nसाइलेंट करो\nसारे नोटिफिकेशन हटाओ\nस्क्रीन समझाओ\nमौसम बताओ\n" +
-                      "शाम 5 बजे पढ़ाई याद दिलाना\nयाद रखो ...\nबस (सुनना बंद)")
+                      "शाम 5 बजे पढ़ाई याद दिलाना\nयाद रखो ...\nआज नहीं पढ़ूँगा\nब्रेक चाहिए\nमम्मी को व्हाट्सएप पर वीडियो कॉल करो\n" +
+                      "डिम्पू बरुआ का पॉपुलर वीडियो खोलो\nये कॉपी करो\nपेस्ट करो\nअलार्म बंद करो\nफ्लिपकार्ट पर iPhone की कीमत बताओ\nव्हाट्सएप पर ... ग्रुप छोड़ दो\nप्रयास कौन है\nबस (सुनना बंद)")
               }
 
               // ---------- starting ----------
@@ -1447,6 +1784,8 @@ jobs:
                       }
                       steps.clear()
                   }
+                  // Script mode: the boss's lines are matched against the script
+                  if (!ringing && command.isNotEmpty() && scriptHandle(command)) return
                   // Only the name was said
                   if (command.isEmpty()) {
                       reply(greeting())
@@ -1463,7 +1802,7 @@ jobs:
                           }
                       }
                   }
-                  val parts = if (ringing || (photoChoice(command) != null && wantsToSee(command))) listOf(command) else {
+                  val parts = if (ringing || isBig112(command) || (boss() && isScriptCmd(command)) || (photoChoice(command) != null && wantsToSee(command))) listOf(command) else {
                       val whole = splitCommands(command) { wholeAction(it) }
                       whole.flatMap { piece -> splitBare(piece) { quickCommand(it) != null || canOpen(it) } }
                   }
@@ -1485,7 +1824,7 @@ jobs:
               }
 
               private fun onPhone(c: String) = quickCommand(c) != null || canOpen(c) || isLocal(c) || isLockPhone(c) ||
-                  photoChoice(c) != null || isShowPhoto(c) || isScreenTime(c)
+                  photoChoice(c) != null || isShowPhoto(c) || isScreenTime(c) || isBig112(c) || isIntroAsk(c, boss()) || (boss() && isScriptCmd(c))
 
               private fun wholeAction(c: String) = quickCommand(c) != null || canOpen(c) ||
                   (parseMessage(c) == null && endsLikeAction(c) && onPhone(c))
@@ -1838,7 +2177,7 @@ jobs:
                   if (!ringing) {
                       // Dictated words are typed, never run as a command
                       if ((command.startsWith("लिखो ") || command.startsWith("टाइप करो ")) && extra(command)) return
-                      if (self(command) || away(command)) return
+                      if (self(command) || away(command) || scriptCmd(command) || study(command) || waCall(command) || ytChannel(command) || clip(command) || alarmOff(command) || shop(command) || leaveGroup(command)) return
                       val words = parseMessage(command)
                       if (words != null) {
                           message(words.first, words.second, words.third)
@@ -2187,15 +2526,44 @@ jobs:
                   var instance: ScreenService? = null
               }
 
-              override fun onServiceConnected() { instance = this }
-              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              override fun onServiceConnected() {
+                  instance = this
+                  Study.attach(this)
+              }
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+                  val e = event ?: return
+                  if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                      Study.onWindow(this, e.packageName?.toString().orEmpty())
+                  }
+              }
               override fun onInterrupt() {}
               override fun onDestroy() {
                   instance = null
+                  Study.detach()
                   super.onDestroy()
               }
 
               fun activePackage(): String = rootInActiveWindow?.packageName?.toString().orEmpty()
+
+              // Presses the first visible item whose words pass the test, for example "subscribe"
+              fun clickIf(test: (String) -> Boolean): Boolean {
+                  val target = all().firstOrNull { n ->
+                      val label = "${n.text ?: ""} ${n.contentDescription ?: ""}".trim().lowercase()
+                      label.isNotEmpty() && test(label)
+                  } ?: return false
+                  var node: AccessibilityNodeInfo? = target
+                  while (node != null && !node.isClickable) node = node.parent
+                  return node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+              }
+
+              // Pastes what was copied into the focused box, or the first box on the screen
+              fun pasteAnywhere(): Boolean {
+                  val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                  if (focused != null && focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true
+                  val box = all().firstOrNull { it.isEditable && !it.isPassword } ?: return false
+                  box.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                  return box.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+              }
 
               private fun sendButton(): AccessibilityNodeInfo? {
                   val root = rootInActiveWindow ?: return null
@@ -3412,6 +3780,14 @@ jobs:
           EOF
 
           mkdir -p app/src/main/res/xml
+          cat > app/src/main/res/xml/device_admin.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-policies>
+                  <watch-login />
+              </uses-policies>
+          </device-admin>
+          EOF
           cat > app/src/main/res/xml/screen.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
@@ -3442,13 +3818,16 @@ jobs:
 
           fun JarvisService.self(command: String): Boolean {
               when {
-                  isCreator(command) -> reply(pick(
-                      "मुझे प्रयास कुमार कलिता ने बनाया है, और वही मेरे बॉस हैं",
-                      "I was made by Prayash Kumar Kalita, and he is my boss",
-                      "মোক প্ৰয়াস কুমাৰ কলিতাই বনাইছে, আৰু তেওঁৱেই মোৰ বছ"))
+                  isIntroAsk(command, boss()) || isCreator(command) -> {
+                      val own = Intro.custom(this)
+                      reply(if (own.isNotEmpty()) own else pick(
+                          "मुझे प्रयास कुमार कलिता ने बनाया है, और वही मेरे बॉस हैं",
+                          "I was made by Prayash Kumar Kalita, and he is my boss",
+                          "মোক প্ৰয়াস কুমাৰ কলিতাই বনাইছে, আৰু তেওঁৱেই মোৰ বছ"))
+                  }
                   isVersion(command) -> reply(
-                      "यह वर्जन 11.1 है। इसमें इमरजेंसी मोड, आगे और पीछे के कैमरे से फोटो, स्क्रीन टाइम बदलना, " +
-                      "फोन के म्यूजिक ऐप में गाना और मेमोरी चुनकर मिटाना नया है")
+                      "यह वर्जन 11.2.1 है। इसमें अलार्म बंद और डिलीट, फ्लिपकार्ट और मीशो पर कीमत, ग्रुप छोड़ना, मेरा परिचय, " +
+                      "कई स्क्रिप्ट फाइलें और गलत अनलॉक पर सायरन नया है")
                   else -> return false
               }
               return true
@@ -5569,6 +5948,1696 @@ jobs:
                   if (tail.all { simple(it) }) return listOf(first) + tail
               }
               return listOf(c)
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Study.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.Manifest
+          import android.accessibilityservice.AccessibilityService
+          import android.app.Activity
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.drawable.Icon
+          import android.location.Location
+          import android.location.LocationListener
+          import android.location.LocationManager
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.os.SystemClock
+          import android.telecom.TelecomManager
+          import android.webkit.WebResourceRequest
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.widget.Toast
+          import java.text.Normalizer
+          import java.util.Calendar
+
+          // Study mode: in study time only a few apps open. The rules live in the screen-control service,
+          // so they keep working even when the Jarvis voice service is stopped.
+          object Study {
+              const val SITE = "https://bk942346-dotcom.github.io/Study-guide/"
+              const val BREAK_AFTER = 40 * 60 * 1000L
+              const val BREAK_LENGTH = 15 * 60 * 1000L
+              private const val CHANNEL = "study"
+
+              private fun prefs(c: Context) = c.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+
+              // ---------- settings ----------
+
+              fun enabled(c: Context) = prefs(c).getBoolean("study_on", false)
+
+              fun setEnabled(c: Context, on: Boolean) {
+                  prefs(c).edit().putBoolean("study_on", on).putLong("study_since", 0L).putLong("study_break", 0L).apply()
+              }
+
+              fun startHour(c: Context) = prefs(c).getInt("study_from", 17)
+              fun endHour(c: Context) = prefs(c).getInt("study_to", 21)
+
+              fun setHours(c: Context, from: Int, to: Int) {
+                  if (from in 0..22 && to in 1..23 && from < to) prefs(c).edit().putInt("study_from", from).putInt("study_to", to).apply()
+              }
+
+              // Seven letters, Sunday first. Sunday is off at the start.
+              private fun days(c: Context): String = prefs(c).getString("study_days", "0111111") ?: "0111111"
+
+              fun dayOn(c: Context, index: Int) = days(c).getOrNull(index) == '1'
+
+              fun setDay(c: Context, index: Int, on: Boolean) {
+                  val chars = days(c).toCharArray()
+                  if (index in chars.indices) chars[index] = if (on) '1' else '0'
+                  prefs(c).edit().putString("study_days", String(chars)).apply()
+              }
+
+              fun homeRule(c: Context) = prefs(c).getBoolean("study_home", false)
+              fun setHomeRule(c: Context, on: Boolean) = prefs(c).edit().putBoolean("study_home", on).putBoolean("study_away", false).apply()
+              fun homeSet(c: Context) = prefs(c).getString("home_lat", "").orEmpty().isNotEmpty()
+
+              private fun today(): String {
+                  val k = Calendar.getInstance()
+                  return "%04d%02d%02d".format(k.get(Calendar.YEAR), k.get(Calendar.MONTH) + 1, k.get(Calendar.DAY_OF_MONTH))
+              }
+
+              fun skippedToday(c: Context) = prefs(c).getString("study_skip", "") == today()
+
+              fun skipToday(c: Context) {
+                  prefs(c).edit().putString("study_skip", today()).putLong("study_since", 0L).putLong("study_break", 0L).apply()
+                  nm(c).cancel(41)
+              }
+
+              fun unskip(c: Context) = prefs(c).edit().putString("study_skip", "").apply()
+
+              // ---------- the time table ----------
+
+              // It is study time on the clock, whatever else is going on
+              fun inWindow(c: Context): Boolean {
+                  if (!enabled(c)) return false
+                  val k = Calendar.getInstance()
+                  if (!dayOn(c, k.get(Calendar.DAY_OF_WEEK) - 1)) return false
+                  return k.get(Calendar.HOUR_OF_DAY) in startHour(c) until endHour(c)
+              }
+
+              fun onBreak(c: Context) = prefs(c).getLong("study_break", 0L) > System.currentTimeMillis()
+
+              // Settings cannot be changed in study time, only "आज नहीं पढ़ूँगा" works
+              fun fixed(c: Context) = inWindow(c) && !skippedToday(c)
+
+              // Apps are being stopped right now
+              fun blocking(c: Context) = inWindow(c) && !skippedToday(c) && !onBreak(c) && !away(c)
+
+              fun statusLine(c: Context): String {
+                  val h = { x: Int -> if (x > 12) "${x - 12} बजे" else "$x बजे" }
+                  val k = "${h(startHour(c))} से ${h(endHour(c))} तक"
+                  return when {
+                      !enabled(c) -> "अभी बंद है"
+                      skippedToday(c) -> "आज के लिए बंद है, कल फिर चालू"
+                      onBreak(c) -> "अभी break चल रहा है"
+                      away(c) -> "घर से बाहर हैं, इसलिए अभी रुका है"
+                      inWindow(c) -> "अभी चालू है ($k)"
+                      else -> "चालू है, पढ़ाई का समय $k"
+                  }
+              }
+
+              // ---------- which apps may open ----------
+
+              private val allowedApps = setOf(
+                  "com.android.systemui", "android", "com.android.intentresolver",
+                  "com.google.android.youtube", "com.whatsapp", "com.whatsapp.w4b",
+                  "com.android.phone", "com.android.incallui", "com.android.server.telecom", "com.android.dialer",
+                  "com.google.android.dialer", "com.samsung.android.dialer", "com.samsung.android.incallui",
+                  "com.android.contacts", "com.google.android.contacts", "com.samsung.android.app.contacts",
+                  "com.google.android.apps.photos", "com.android.gallery3d", "com.sec.android.gallery3d",
+                  "com.google.android.gallery3d", "com.miui.gallery", "com.coloros.gallery3d", "com.oplus.gallery",
+                  "com.vivo.gallery", "com.android.documentsui", "com.google.android.documentsui",
+                  "com.google.android.permissioncontroller", "com.android.permissioncontroller",
+                  "com.google.android.inputmethod.latin", "com.google.android.inputmethod.indic",
+                  "com.samsung.android.honeyboard", "com.touchtype.swiftkey")
+
+              private var found = emptySet<String>()
+              private var foundAt = 0L
+
+              // Home screen, gallery, contacts, dialer and keyboard of this particular phone
+              private fun ofThisPhone(c: Context): Set<String> {
+                  val now = System.currentTimeMillis()
+                  if (found.isNotEmpty() && now - foundAt < 60000) return found
+                  val list = mutableSetOf<String>()
+                  val pm = c.packageManager
+                  fun add(intent: Intent) {
+                      try {
+                          pm.queryIntentActivities(intent, 0).forEach { list.add(it.activityInfo.packageName) }
+                      } catch (e: Exception) {
+                      }
+                  }
+                  add(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+                  add(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY))
+                  add(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CONTACTS))
+                  add(Intent(Intent.ACTION_DIAL))
+                  try {
+                      (c.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).defaultDialerPackage?.let { list.add(it) }
+                  } catch (e: Exception) {
+                  }
+                  try {
+                      android.provider.Settings.Secure.getString(c.contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)
+                          ?.substringBefore("/")?.let { list.add(it) }
+                  } catch (e: Exception) {
+                  }
+                  found = list
+                  foundAt = now
+                  return list
+              }
+
+              fun allowed(c: Context, pkg: String): Boolean {
+                  if (pkg.isEmpty() || pkg == c.packageName || pkg in allowedApps) return true
+                  if (listOf("dialer", "incallui", "telecom", "contacts", "inputmethod", "keyboard").any { pkg.contains(it) }) return true
+                  return pkg in ofThisPhone(c)
+              }
+
+              // ---------- stopping apps ----------
+
+              private var lastToast = 0L
+
+              fun onWindow(s: AccessibilityService, pkg: String) {
+                  if (pkg.isEmpty() || !blocking(s) || allowed(s, pkg)) return
+                  s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                  val now = SystemClock.elapsedRealtime()
+                  if (now - lastToast > 3000) {
+                      lastToast = now
+                      Toast.makeText(s, Roman.of("पढ़ाई का समय है 📚"), Toast.LENGTH_SHORT).show()
+                  }
+              }
+
+              // ---------- the 40 minute break ----------
+
+              private fun nm(c: Context) = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+              private fun post(c: Context, id: Int, title: String, text: String, breakButton: Boolean) {
+                  nm(c).createNotificationChannel(NotificationChannel(CHANNEL, "Study mode", NotificationManager.IMPORTANCE_HIGH))
+                  val b = Notification.Builder(c, CHANNEL)
+                      .setSmallIcon(android.R.drawable.ic_dialog_info)
+                      .setContentTitle(Roman.of(title))
+                      .setContentText(Roman.of(text))
+                      .setAutoCancel(true)
+                  if (breakButton) {
+                      val pi = PendingIntent.getBroadcast(c, 41,
+                          Intent(c, StudyReceiver::class.java).setAction("com.jarvis.app.STUDY_BREAK"),
+                          PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                      b.addAction(Notification.Action.Builder(Icon.createWithResource(c, android.R.drawable.ic_media_pause),
+                          Roman.of("15 मिनट break लें"), pi).build())
+                  }
+                  try {
+                      nm(c).notify(id, b.build())
+                  } catch (e: SecurityException) {
+                  }
+              }
+
+              // 40 minutes of study are done and no break has been taken for them
+              fun breakDue(c: Context): Boolean {
+                  if (!blocking(c)) return false
+                  val since = prefs(c).getLong("study_since", 0L)
+                  return since > 0L && System.currentTimeMillis() - since >= BREAK_AFTER
+              }
+
+              // One break of 15 minutes. It ends by itself and cannot be made longer or taken early.
+              fun startBreak(c: Context): Boolean {
+                  if (!breakDue(c)) return false
+                  prefs(c).edit().putLong("study_break", System.currentTimeMillis() + BREAK_LENGTH).putLong("study_since", 0L).apply()
+                  nm(c).cancel(41)
+                  post(c, 43, "Break शुरू", "15 मिनट बाद पढ़ाई अपने आप शुरू हो जाएगी", false)
+                  return true
+              }
+
+              fun tick(c: Context) {
+                  val p = prefs(c)
+                  val now = System.currentTimeMillis()
+                  val until = p.getLong("study_break", 0L)
+                  if (until > 0L && until <= now) {
+                      p.edit().putLong("study_break", 0L).putLong("study_since", now).apply()
+                      if (inWindow(c) && !skippedToday(c)) post(c, 42, "Break खत्म", "अब फिर से पढ़ाई का समय है", false)
+                  }
+                  manageLocation(c)
+                  if (blocking(c)) {
+                      var since = p.getLong("study_since", 0L)
+                      val last = p.getLong("study_tick", 0L)
+                      // After a gap (phone off, service stopped) the count starts again
+                      if (since == 0L || now - last > 5 * 60 * 1000L) {
+                          since = now
+                          p.edit().putLong("study_since", since).apply()
+                      }
+                      p.edit().putLong("study_tick", now).apply()
+                      if (now - since >= BREAK_AFTER && p.getLong("study_told", 0L) != since) {
+                          p.edit().putLong("study_told", since).apply()
+                          post(c, 41, "40 मिनट पढ़ लिया", "अब 15 मिनट का break ले सकते हैं", true)
+                      }
+                  } else if (!onBreak(c)) {
+                      p.edit().putLong("study_since", 0L).apply()
+                  }
+              }
+
+              // ---------- home ----------
+
+              private var service: AccessibilityService? = null
+              private var locating = false
+              private var manager: LocationManager? = null
+              private var lastFix = 0L
+
+              private val listener = object : LocationListener {
+                  override fun onLocationChanged(location: Location) {
+                      service?.let { fix(it, location) }
+                  }
+                  @Deprecated("Deprecated in Java")
+                  override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                  override fun onProviderEnabled(provider: String) {}
+                  override fun onProviderDisabled(provider: String) {}
+              }
+
+              // A rough fix is not trusted, and the way back is made easier than the way out
+              private fun fix(c: Context, loc: Location) {
+                  val lat = prefs(c).getString("home_lat", "")?.toDoubleOrNull() ?: return
+                  val lng = prefs(c).getString("home_lng", "")?.toDoubleOrNull() ?: return
+                  if (loc.hasAccuracy() && loc.accuracy > 40f) return
+                  lastFix = System.currentTimeMillis()
+                  val out = FloatArray(1)
+                  Location.distanceBetween(lat, lng, loc.latitude, loc.longitude, out)
+                  val was = prefs(c).getBoolean("study_away", false)
+                  val now = if (was) out[0] > 25f else out[0] > 35f
+                  if (now != was) prefs(c).edit().putBoolean("study_away", now).apply()
+              }
+
+              // Without a recent fix the rule is ignored and study mode stays on
+              fun away(c: Context): Boolean = homeRule(c) && homeSet(c) &&
+                  prefs(c).getBoolean("study_away", false) && System.currentTimeMillis() - lastFix < 10 * 60 * 1000L
+
+              private fun manageLocation(c: Context) {
+                  val want = homeRule(c) && homeSet(c) && inWindow(c) && !skippedToday(c) &&
+                      c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                  if (want && !locating) {
+                      val lm = c.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                      try {
+                          for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                              if (lm.isProviderEnabled(p)) lm.requestLocationUpdates(p, 15000L, 0f, listener)
+                          }
+                          manager = lm
+                          locating = true
+                      } catch (e: SecurityException) {
+                      }
+                  } else if (!want && locating) stopLocation()
+              }
+
+              private fun stopLocation() {
+                  try {
+                      manager?.removeUpdates(listener)
+                  } catch (e: Exception) {
+                  }
+                  locating = false
+              }
+
+              // Saves where the phone is now as home
+              fun captureHome(c: Context, done: (String) -> Unit) {
+                  if (c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                      done("पहले location की अनुमति दीजिए")
+                      return
+                  }
+                  val lm = c.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                  var best: Location? = null
+                  var finished = false
+                  lateinit var one: LocationListener
+                  fun finish() {
+                      if (finished) return
+                      finished = true
+                      try {
+                          lm.removeUpdates(one)
+                      } catch (e: Exception) {
+                      }
+                      val got = best
+                      if (got == null) done("location नहीं मिली। GPS चालू करके खुली जगह पर फिर कोशिश कीजिए")
+                      else {
+                          prefs(c).edit().putString("home_lat", got.latitude.toString()).putString("home_lng", got.longitude.toString())
+                              .putBoolean("study_away", false).apply()
+                          done("घर की location सेव हो गई")
+                      }
+                  }
+                  one = object : LocationListener {
+                      override fun onLocationChanged(location: Location) {
+                          val now = best
+                          if (now == null || (location.hasAccuracy() && (!now.hasAccuracy() || location.accuracy < now.accuracy))) best = location
+                          if (location.hasAccuracy() && location.accuracy <= 20f) finish()
+                      }
+                      @Deprecated("Deprecated in Java")
+                      override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                      override fun onProviderEnabled(provider: String) {}
+                      override fun onProviderDisabled(provider: String) {}
+                  }
+                  try {
+                      var any = false
+                      for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                          if (lm.isProviderEnabled(p)) {
+                              lm.requestLocationUpdates(p, 0L, 0f, one)
+                              any = true
+                          }
+                      }
+                      if (!any) {
+                          done("पहले phone की location (GPS) चालू कीजिए")
+                          return
+                      }
+                  } catch (e: SecurityException) {
+                      done("location की अनुमति नहीं है")
+                      return
+                  }
+                  Handler(Looper.getMainLooper()).postDelayed({ finish() }, 25000)
+              }
+
+              // ---------- running ----------
+
+              private var handler: Handler? = null
+
+              private val loop = object : Runnable {
+                  override fun run() {
+                      service?.let { tick(it) }
+                      handler?.postDelayed(this, 20000)
+                  }
+              }
+
+              fun attach(s: AccessibilityService) {
+                  service = s
+                  val h = handler ?: Handler(Looper.getMainLooper()).also { handler = it }
+                  h.removeCallbacks(loop)
+                  h.post(loop)
+              }
+
+              fun detach() {
+                  handler?.removeCallbacks(loop)
+                  stopLocation()
+                  service = null
+              }
+          }
+
+          // The "15 minute break" button in the notification
+          class StudyReceiver : BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                  if (!Study.startBreak(context)) {
+                      Toast.makeText(context, Roman.of("अभी break नहीं मिल सकता"), Toast.LENGTH_SHORT).show()
+                  }
+              }
+          }
+
+          // The owner's study website, opened inside Jarvis so that no other page can be reached from it
+          class StudySiteActivity : Activity() {
+              private lateinit var web: WebView
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  web = WebView(this)
+                  web.settings.javaScriptEnabled = true
+                  web.settings.domStorageEnabled = true
+                  web.webViewClient = object : WebViewClient() {
+                      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                          request.url.host != "bk942346-dotcom.github.io"
+                  }
+                  setContentView(web)
+                  web.loadUrl(Study.SITE)
+              }
+
+              @Deprecated("Deprecated in Java")
+              override fun onBackPressed() {
+                  if (web.canGoBack()) web.goBack() else finish()
+              }
+          }
+
+          // ---------- what is said ----------
+
+          private fun plainHindi(c: String) = Normalizer.normalize(c, Normalizer.Form.NFD).replace("\u093C", "")
+
+          private fun studyMode(c: String) = listOf("स्टडी", "study", "स्टडि").any { c.contains(it) } && listOf("मोड", "mode").any { c.contains(it) }
+
+          private fun offWord(c: String) = listOf("बंद", "ऑफ", "off", "बन्द").any { c.contains(it) }
+
+          private fun saysToday(c: String) = listOf("आज", "today").any { c.contains(it) }
+
+          private fun notReading(c: String) = listOf("नहीं पढ", "नही पढ", "पढाई नहीं", "पढाई नही", "पढना नहीं", "पढना नही",
+              "छुट्टी", "not study", "won't study", "wont study").any { c.contains(it) }
+
+          fun isStudySkip(raw: String): Boolean {
+              val c = plainHindi(raw)
+              if (listOf("याद", "reminder", "रिमाइंडर", " कि ", "मैसेज").any { c.contains(it) }) return false
+              return saysToday(c) && (notReading(c) || (studyMode(c) && offWord(c)))
+          }
+
+          private fun isStudyOffAsk(raw: String): Boolean {
+              val c = plainHindi(raw)
+              return studyMode(c) && offWord(c) && !saysToday(c)
+          }
+
+          private fun isStudyOnAsk(raw: String): Boolean {
+              val c = plainHindi(raw)
+              if (isStudySkip(raw) || offWord(c)) return false
+              return (studyMode(c) && listOf("चालू", "ऑन", "on", "शुरू", "स्टार्ट", "start").any { c.contains(it) }) ||
+                  (saysToday(c) && listOf("पढूंगा", "पढूँगा", "पढ़ूंगा", "पढ़ूँगा", "पढ़ने बैठ", "पढने बैठ").any { c.contains(it) } && !notReading(c))
+          }
+
+          private fun isStudyBreak(raw: String): Boolean {
+              val c = plainHindi(raw)
+              if (c.contains(" कि ") || c.split(" ").size > 8) return false
+              return listOf("ब्रेक", "break", "आराम", "रेस्ट", "rest").any { c.contains(it) } &&
+                  listOf("चाहिए", "दो", "लूँ", "लूं", "लेना", "लेता", "लो", "शुरू", "start", "want", "need", "take").any { c.contains(it) }
+          }
+
+          fun isStudyCmd(c: String) = isStudySkip(c) || isStudyOffAsk(c) || isStudyOnAsk(c) || isStudyBreak(c)
+
+          fun JarvisService.study(command: String): Boolean {
+              when {
+                  isStudySkip(command) -> {
+                      if (Study.skippedToday(this)) {
+                          reply("आज का study mode पहले से बंद है, आराम कीजिए")
+                          return true
+                      }
+                      ask("पक्का, आज नहीं पढ़ना है?") { answer ->
+                          if (isYes(answer)) {
+                              Study.skipToday(this)
+                              reply("हाँ तो ठीक है, आज study mode बंद कर दिया। आज थोड़ा chill करो, कल फिर से अच्छे से पढ़ाई करना")
+                          } else reply("शाबाश, चलो फिर पढ़ाई करते हैं")
+                      }
+                  }
+                  isStudyOffAsk(command) -> reply(
+                      if (Study.fixed(this)) "पढ़ाई के समय study mode बंद नहीं होगा। आज नहीं पढ़ना हो तो बोलिए, आज नहीं पढ़ूँगा"
+                      else "Study mode को settings में जाकर बंद कर सकते हैं")
+                  isStudyOnAsk(command) -> {
+                      if (Study.skippedToday(this)) {
+                          Study.unskip(this)
+                          reply("ठीक है, study mode फिर से चालू कर दिया")
+                      } else reply("Study mode " + Study.statusLine(this))
+                  }
+                  isStudyBreak(command) && Study.enabled(this) -> when {
+                      Study.onBreak(this) -> reply("Break चल ही रहा है")
+                      !Study.blocking(this) -> reply("अभी पढ़ाई का समय नहीं है, आराम कीजिए")
+                      Study.startBreak(this) -> reply("ठीक है, 15 मिनट का break। उसके बाद पढ़ाई अपने आप शुरू हो जाएगी")
+                      else -> reply("अभी break का समय नहीं हुआ। हर 40 मिनट पढ़ाई के बाद ही break मिलेगा")
+                  }
+                  else -> return false
+              }
+              return true
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/WaCall.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.content.Context
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.ContactsContract
+
+          // WhatsApp audio and video calls: "मम्मी को व्हाट्सएप पर कॉल करो", "नयन को वीडियो कॉल करो"
+
+          private val waNames = listOf("व्हाट्सएप", "व्हाट्सऐप", "वाट्सएप", "वाट्सऐप", "व्हाट्सअप", "व्हाट्स ऐप", "व्हाट्स एप", "whatsapp")
+          private val videoNames = listOf("वीडियो", "वीडिओ", "विडियो", "विडिओ", "video")
+          private val voiceNames = listOf("ऑडियो", "आडियो", "ऑडिओ", "audio", "वॉइस", "वॉयस", "voice")
+          private val callNames = listOf("कॉल", "काल", "call")
+
+          class WaCall(val who: String, val video: Boolean)
+
+          // Plain "X को कॉल करो" stays a normal phone call. The word WhatsApp or "video" makes it a WhatsApp call.
+          fun parseWaCall(c: String): WaCall? {
+              if (c.contains(" कि ") || c.startsWith("लिखो ") || c.contains("रिकॉर्ड")) return null
+              if (callNames.none { c.contains(it) }) return null
+              val onWhatsapp = waNames.any { c.contains(it) }
+              val video = videoNames.any { c.contains(it) }
+              if (!onWhatsapp && !video) return null
+              var t = " $c "
+              for (w in waNames + videoNames + voiceNames) t = t.replace(w, " ")
+              val name = (if (t.contains(" को ")) t.substringBefore(" को ") else t)
+                  .split(" ")
+                  .filter { it.isNotEmpty() && it !in dropWords }
+                  .joinToString(" ")
+              if (name.isEmpty() || name.split(" ").size > 4) return null
+              return WaCall(name, video)
+          }
+
+          private val dropWords = setOf("कॉल", "काल", "call", "करो", "कर", "दो", "लगाओ", "लगा", "करना", "कीजिए", "पर", "पे", "से", "में",
+              "का", "एक", "अभी", "प्लीज", "please", "को", "अब", "फिर", "जरा", "ज़रा", "मुझे", "मेरे", "जार्विस", "jarvis")
+
+          private const val VOICE_ROW = "vnd.android.cursor.item/vnd.com.whatsapp.voip.call"
+          private const val VIDEO_ROW = "vnd.android.cursor.item/vnd.com.whatsapp.video.call"
+
+          // WhatsApp adds a call entry to the phone's contacts for each person who uses it
+          private fun Context.waCallRow(number: String, video: Boolean): Long? {
+              val digits = number.filter { it.isDigit() }
+              if (digits.length < 7) return null
+              val tail = digits.takeLast(10)
+              return try {
+                  contentResolver.query(ContactsContract.Data.CONTENT_URI, arrayOf(ContactsContract.Data._ID),
+                      ContactsContract.Data.MIMETYPE + " = ? AND " + ContactsContract.Data.DATA1 + " LIKE ?",
+                      arrayOf(if (video) VIDEO_ROW else VOICE_ROW, "%" + tail + "@%"), null)
+                      ?.use { if (it.moveToFirst()) it.getLong(0) else null }
+              } catch (e: Exception) {
+                  null
+              }
+          }
+
+          fun JarvisService.waCall(command: String): Boolean {
+              val call = parseWaCall(command) ?: return false
+              findContact(call.who) { contact ->
+                  val kind = if (call.video) "वीडियो कॉल" else "कॉल"
+                  ask("${contact.first} को व्हाट्सएप पर $kind करूँ?") { answer ->
+                      if (isYes(answer)) startWaCall(contact, call.video) else reply("ठीक है, कॉल नहीं की")
+                  }
+              }
+              return true
+          }
+
+          private fun JarvisService.startWaCall(contact: Pair<String, String>, video: Boolean) {
+              if (locked()) {
+                  reply("फोन लॉक है। अनलॉक करके दोबारा बोलिए")
+                  return
+              }
+              val row = waCallRow(contact.second, video)
+              if (row != null) {
+                  val direct = Intent(Intent.ACTION_VIEW)
+                      .setDataAndType(Uri.parse("content://com.android.contacts/data/" + row), if (video) VIDEO_ROW else VOICE_ROW)
+                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  for (app in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+                      try {
+                          startActivity(Intent(direct).setPackage(app))
+                          reply(contact.first + " को व्हाट्सएप कॉल लगा रहा हूँ")
+                          return
+                      } catch (e: Exception) {
+                      }
+                  }
+              }
+              // Not on WhatsApp's own list: open the chat and press the call button at the top
+              hold()
+              if (!openWhatsapp(contact.second, "")) {
+                  reply("व्हाट्सएप नहीं खुल पाया")
+                  return
+              }
+              if (ScreenService.instance == null) {
+                  reply("चैट खोल दी है, कॉल का बटन आप दबाइए। स्क्रीन कंट्रोल बंद है")
+                  return
+              }
+              val labels = if (video) arrayOf("video call", "वीडियो कॉल", "video") else arrayOf("voice call", "वॉइस कॉल", "audio call", "call", "कॉल")
+              val main = Handler(Looper.getMainLooper())
+              fun press(left: Int) {
+                  main.postDelayed({
+                      val screen = ScreenService.instance
+                      val pressed = screen != null && screen.activePackage().startsWith("com.whatsapp") && screen.click(*labels)
+                      when {
+                          pressed -> {
+                              // A small question may come up before the call starts
+                              main.postDelayed({ ScreenService.instance?.click("call", "कॉल करें", "video call", "वीडियो कॉल") }, 1500)
+                              finishCommand()
+                          }
+                          left > 0 -> press(left - 1)
+                          else -> report("चैट खुल गई है, कॉल का बटन आप दबा दीजिए")
+                      }
+                  }, 1500)
+              }
+              press(5)
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/YtChannel.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.content.Context
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Handler
+          import android.os.Looper
+
+          // "डिम्पू बरुआ का पॉपुलर वीडियो खोलो" opens a channel's most popular video.
+          // Like, subscribe and comment are done only when they are said, in the order they are said.
+
+          class YtPlan(val channel: String, val steps: List<String>, val comment: String?, val latest: Boolean)
+
+          private val videoOpen = listOf("खोलो", "खोल दो", "खोलिए", "निकालो", "निकाल", "चलाओ", "दिखाओ", "ओपन", "open", "लगाओ", "देखना", "देखो", "play")
+          private val notChannel = listOf("रिकॉर्ड", "गाना", "सॉन्ग", "मैसेज", "फोटो", "गैलरी", "स्क्रीन", "कॉल", "लिखो ")
+          private val thisChannel = setOf("इस", "इसी", "उस", "उसी", "चैनल", "इस चैनल", "इसी चैनल", "उस चैनल", "यह", "ये")
+
+          private val channelForm = Regex("^(.+?) (?:का|के|की) (?:सबसे )?(?:पॉपुलर |पोपुलर |popular |लोकप्रिय |फेमस |famous |टॉप |top |नया |नए |नई |latest |ताज़ा |ताजा )?(?:वीडियो|वीडिओ|video)")
+
+          private fun stepsOf(c: String): List<String> {
+              val found = mutableListOf<Pair<Int, String>>()
+              fun look(name: String, words: List<String>) {
+                  val at = words.map { c.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: return
+                  // "सब्सक्राइब मत करना" is not a request
+                  val tail = c.substring(at).split(Regex("[,।]| और | फिर | पहले | बाद में ")).first()
+                  if (listOf("मत ", "मत।", "नहीं", "don't", "dont").any { "$tail ".contains(it) }) return
+                  found.add(at to name)
+              }
+              look("subscribe", listOf("सब्सक्राइब", "सब्स्क्राइब", "सबस्क्राइब", "सब्सक्राईब", "सब्सक्रिप्शन", "subscribe"))
+              look("like", listOf("लाइक", "लाईक", "like"))
+              look("comment", listOf("कमेंट", "कमेन्ट", "comment", "टिप्पणी"))
+              return found.sortedBy { it.first }.map { it.second }
+          }
+
+          fun parseYt(raw: String): YtPlan? {
+              if (listOf("वीडियो", "वीडिओ", "video").none { raw.contains(it) }) return null
+              if (notChannel.any { raw.contains(it) }) return null
+              if (videoOpen.none { raw.contains(it) }) return null
+              var t = raw.replace(Regex("(?:यूट्यूब|youtube|यू ट्यूब)(?: (?:पर|पे|में|खोलकर|खोल कर|ओपन करके))?"), " ")
+                  .replace(Regex("\\s+"), " ").trim()
+              for (lead in listOf("अब ", "फिर ", "एक ", "जार्विस ", "jarvis ")) t = t.removePrefix(lead)
+              val m = channelForm.find(t) ?: return null
+              var name = m.groupValues[1].replace("चैनल", " ").replace(Regex("\\s+"), " ").trim()
+              if (name.split(" ").size > 5) return null
+              if (name.isEmpty() || name in thisChannel || name.split(" ").all { it in thisChannel }) name = ""
+              val steps = stepsOf(raw)
+              var comment: String? = null
+              val commentAt = listOf("कमेंट", "कमेन्ट", "comment").map { raw.indexOf(it) }.filter { it >= 0 }.minOrNull()
+              if (commentAt != null && "comment" in steps) {
+                  val after = raw.substring(commentAt)
+                  if (after.contains(" कि ")) {
+                      val said = after.substringAfter(" कि ").split(" और ", " फिर ").first().trim(' ', ',', '।')
+                      if (said.length >= 3) comment = said
+                  }
+              }
+              val latest = listOf("नया", "नए", "नई", "latest", "ताज़ा", "ताजा").any { t.contains(it) } && !t.contains("पॉपुलर") && !t.contains("popular")
+              return YtPlan(name, steps, comment, latest)
+          }
+
+          fun isYtChannel(c: String) = parseYt(c) != null
+
+          fun JarvisService.ytChannel(command: String): Boolean {
+              val plan = parseYt(command) ?: return false
+              if (locked()) {
+                  reply("पहले फोन unlock कीजिए")
+                  return true
+              }
+              if (ScreenService.instance == null) {
+                  reply("पहले ऐप में स्क्रीन कंट्रोल चालू कीजिए")
+                  return true
+              }
+              if (plan.channel.isEmpty()) {
+                  ask("किस चैनल का वीडियो खोलूँ?") { answer ->
+                      val name = answer.replace("चैनल", " ").replace(Regex("\\s+"), " ").trim()
+                      if (name.isEmpty()) reply("चैनल का नाम समझ नहीं आया")
+                      else YtRun(this, YtPlan(name, plan.steps, plan.comment, plan.latest)).start()
+                  }
+                  return true
+              }
+              YtRun(this, plan).start()
+              return true
+          }
+
+          private fun commentPrompt(channel: String) = "YouTube चैनल '" + channel + "' के एक वीडियो के लिए एक छोटा, प्यारा और सच्ची तारीफ़ वाला कमेंट हिंदी में लिखो। " +
+              "एक या दो वाक्य, एक emoji, और सिर्फ़ कमेंट का लिखा हुआ, कोई और शब्द नहीं।"
+
+          private val sweetComments = listOf(
+              "बहुत ही बढ़िया वीडियो! मज़ा आ गया 👏❤️",
+              "इतना प्यारा और अच्छा वीडियो, दिल खुश हो गया 😊🙏",
+              "शानदार काम! ऐसे ही वीडियो बनाते रहिए 🔥👍",
+              "बहुत सुंदर वीडियो, देखकर बहुत अच्छा लगा ❤️")
+
+          private class YtRun(val s: JarvisService, val plan: YtPlan) {
+              private val main = Handler(Looper.getMainLooper())
+              private val done = mutableListOf<String>()
+              private val failed = mutableListOf<String>()
+
+              private fun screen() = ScreenService.instance
+              private fun onYoutube() = screen()?.activePackage() == "com.google.android.youtube"
+
+              // Tries again and again, because the app needs a moment to show each page
+              private fun poll(tries: Int, delay: Long, action: () -> Boolean, then: (Boolean) -> Unit) {
+                  fun go(left: Int) {
+                      main.postDelayed({
+                          if (action()) then(true) else if (left > 0) go(left - 1) else then(false)
+                      }, delay)
+                  }
+                  go(tries)
+              }
+
+              fun start() {
+                  s.quietForMedia()
+                  s.hold()
+                  val url = "https://www.youtube.com/results?search_query=" + Uri.encode(plan.channel) + "&sp=EgIQAg%253D%253D"
+                  val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.google.android.youtube")
+                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                  try {
+                      s.startActivity(intent)
+                  } catch (e: Exception) {
+                      s.report("YouTube ऐप नहीं खुला")
+                      return
+                  }
+                  poll(7, 1500, { onYoutube() && screen()?.openFirst() == true }) { found ->
+                      if (found) openVideosTab() else s.report("${plan.channel} चैनल नहीं मिल पाया। YouTube में खोजकर देखिए")
+                  }
+              }
+
+              private fun openVideosTab() {
+                  poll(5, 1500, { onYoutube() && screen()?.click("videos", "वीडियो") == true }) {
+                      if (plan.latest) openVideo() else sortPopular()
+                  }
+              }
+
+              private fun sortPopular() {
+                  poll(4, 1200, { onYoutube() && screen()?.click("popular", "लोकप्रिय", "most popular", "सबसे लोकप्रिय") == true }) { ok ->
+                      if (!ok) done.add("popular वाला बटन नहीं मिला, इसलिए पहला वीडियो खोला")
+                      openVideo()
+                  }
+              }
+
+              private fun openVideo() {
+                  poll(5, 1800, { onYoutube() && screen()?.openFirst() == true }) { ok ->
+                      if (!ok) s.report("वीडियो नहीं खोल पाया। चैनल का पेज खुला है")
+                      else {
+                          done.add(if (plan.latest) "नया वीडियो खोल दिया" else "पॉपुलर वीडियो खोल दिया")
+                          // The video page needs a few seconds before its buttons are there
+                          main.postDelayed({ next(0) }, 3500)
+                      }
+                  }
+              }
+
+              private fun next(i: Int) {
+                  if (i >= plan.steps.size) {
+                      finish()
+                      return
+                  }
+                  when (plan.steps[i]) {
+                      "subscribe" -> tap("subscribe", i, { l ->
+                          l.length < 90 && !l.contains("subscribed") && !l.contains("unsubscribe") &&
+                              (l.startsWith("subscribe") || l.contains("सब्सक्राइब करें") || l.contains("सदस्यता लें") || l.contains("सब्सक्राइब"))
+                      })
+                      "like" -> tap("like", i, { l ->
+                          !l.contains("dislike") && !l.contains("नापसंद") &&
+                              (l.contains("like this video") || l == "like" || (l.contains("पसंद") && !l.contains("पसंद किया")))
+                      })
+                      else -> comment(i)
+                  }
+              }
+
+              private fun tap(name: String, i: Int, test: (String) -> Boolean) {
+                  poll(6, 1200, { onYoutube() && screen()?.clickIf(test) == true }) { ok ->
+                      if (ok) done.add(if (name == "subscribe") "subscribe कर दिया" else "like कर दिया")
+                      else failed.add(if (name == "subscribe") "subscribe नहीं हो पाया, शायद पहले से subscribed है" else "like नहीं हो पाया")
+                      next(i + 1)
+                  }
+              }
+
+              private fun comment(i: Int) {
+                  val given = plan.comment
+                  if (given != null) {
+                      confirm(given, i)
+                      return
+                  }
+                  val key = s.getSharedPreferences("jarvis", Context.MODE_PRIVATE).getString("key", "") ?: ""
+                  if (key.isEmpty()) {
+                      confirm(sweetComments.random(), i)
+                      return
+                  }
+                  Thread {
+                      val made = try {
+                          Brain.explain(key, commentPrompt(plan.channel)).trim().trim('"')
+                      } catch (e: Exception) {
+                          ""
+                      }
+                      main.post { confirm(if (made.length in 5..200) made else sweetComments.random(), i) }
+                  }.start()
+              }
+
+              // A comment is never sent without asking first
+              private fun confirm(text: String, i: Int) {
+                  s.ask("यह कमेंट कर दूँ? $text") { answer ->
+                      s.hold()
+                      if (isYes(answer)) post(text, i)
+                      else {
+                          failed.add("कमेंट नहीं किया")
+                          next(i + 1)
+                      }
+                  }
+              }
+
+              private fun post(text: String, i: Int) {
+                  val opener = { l: String ->
+                      l.startsWith("comments") || l.contains("टिप्पणियां") || l.contains("टिप्पणियाँ") ||
+                          l.contains("add a comment") || l.contains("टिप्पणी जोड़ें")
+                  }
+                  poll(6, 1200, { onYoutube() && screen()?.clickIf(opener) == true }) { opened ->
+                      if (!opened) {
+                          failed.add("कमेंट का बॉक्स नहीं मिला")
+                          next(i + 1)
+                      } else {
+                          poll(4, 1200, { screen()?.clickIf { l -> l.contains("add a comment") || l.contains("टिप्पणी जोड़ें") } == true }) {
+                              main.postDelayed({
+                                  if (screen()?.typeAnywhere(text) != true) {
+                                      failed.add("कमेंट लिख नहीं पाया")
+                                      next(i + 1)
+                                  } else {
+                                      poll(6, 900, {
+                                          screen()?.clickIf { l -> l == "send" || l == "comment" || l == "post" || l.contains("भेजें") || l.contains("टिप्पणी करें") } == true
+                                      }) { sent ->
+                                          if (sent) done.add("कमेंट कर दिया") else failed.add("कमेंट लिख दिया है, भेजने वाला बटन आप दबा दीजिए")
+                                          next(i + 1)
+                                      }
+                                  }
+                              }, 1200)
+                          }
+                      }
+                  }
+              }
+
+              private fun finish() {
+                  val parts = done + failed
+                  s.report(if (parts.isEmpty()) "हो गया" else parts.joinToString("। ") + "।")
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Clip.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.content.ClipData
+          import android.content.ClipboardManager
+          import android.content.Context
+          import android.os.Handler
+          import android.os.Looper
+
+          // Copy what is on the screen, then paste it somewhere or send it on WhatsApp
+
+          private fun copyAsked(c: String) = !c.contains(" कि ") && !c.startsWith("लिखो ") && listOf("कॉपी", "copy").any { c.contains(it) }
+
+          private fun pasteAsked(c: String) = !c.contains(" कि ") && !c.startsWith("लिखो ") && listOf("पेस्ट", "paste").any { c.contains(it) }
+
+          fun isClipCmd(c: String) = copyAsked(c) || pasteAsked(c)
+
+          private val sendWords = listOf("भेज", "send", "फॉरवर्ड", "फारवर्ड", "डाल")
+
+          // "कॉपी करके व्हाट्सएप पर मम्मी को भेज दो" gives "मम्मी"
+          private fun sendTarget(c: String): String? {
+              if (sendWords.none { c.contains(it) }) return null
+              var t = c.substringAfterLast("करके", c).substringAfterLast("कर के", c)
+              for (w in listOf("व्हाट्सएप", "व्हाट्सऐप", "वाट्सएप", "व्हाट्सअप", "whatsapp")) t = t.replace(w, " ")
+              t = " $t ".replace(" पर ", " ").replace(" में ", " ").replace(Regex("\\s+"), " ").trim()
+              val m = Regex("^(.+?) (?:को|के|की)(?: (?:चैट्स|चैट|मैसेज))?(?: (?:पर|में))? ").find("$t ") ?: return null
+              val name = m.groupValues[1].split(" ").filter { it !in listOf("ये", "यह", "इसे", "फिर", "और", "जार्विस", "jarvis") }.joinToString(" ")
+              return name.ifEmpty { null }
+          }
+
+          // "नोट पर पेस्ट करो" gives "नोट"
+          private fun pasteTarget(c: String): String? {
+              val m = Regex("(.+?) (?:पर|में|मे|पे) (?:पेस्ट|paste)").find(c) ?: return null
+              val name = m.groupValues[1].substringAfterLast("करके").substringAfterLast("कर के")
+                  .replace("कॉपी", " ").replace("करो", " ").trim().replace(Regex("\\s+"), " ")
+                  .split(" ").filter { it !in listOf("और", "फिर", "ये", "यह", "इसे", "जार्विस", "jarvis") }.joinToString(" ")
+              return name.ifEmpty { null }
+          }
+
+          fun JarvisService.clip(command: String): Boolean {
+              val copy = copyAsked(command)
+              val paste = pasteAsked(command)
+              if (!copy && !paste) return false
+              val screen = ScreenService.instance
+              if (screen == null) {
+                  reply("पहले ऐप में स्क्रीन कंट्रोल चालू कीजिए")
+                  return true
+              }
+              if (!copy) {
+                  reply(if (screen.pasteAnywhere()) "पेस्ट कर दिया" else "पेस्ट नहीं हो पाया। पहले लिखने वाले बॉक्स पर टैप कीजिए")
+                  return true
+              }
+              val text = screen.read()
+              if (text.isBlank()) {
+                  reply("स्क्रीन पर कॉपी करने लायक लिखावट नहीं मिली")
+                  return true
+              }
+              (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("jarvis", text))
+              val who = sendTarget(command)
+              val app = pasteTarget(command)
+              when {
+                  who != null -> sendCopied(who, text)
+                  paste && app != null -> pasteInto(app)
+                  paste -> reply("कॉपी कर लिया। जहाँ चिपकाना है वहाँ टैप करके पेस्ट करो बोलिए")
+                  else -> reply("कॉपी कर लिया। कहीं भी चिपकाने के लिए पेस्ट करो बोलिए")
+              }
+              return true
+          }
+
+          private fun JarvisService.sendCopied(who: String, text: String) {
+              findContact(who) { contact ->
+                  ask("${contact.first} को कॉपी किया हुआ व्हाट्सएप पर भेजूँ?") { answer ->
+                      when {
+                          !isYes(answer) -> reply("ठीक है, नहीं भेजा। कॉपी हुआ रहेगा, पेस्ट करो बोलकर कहीं भी चिपका सकते हैं")
+                          locked() -> reply("फोन लॉक है। अनलॉक करके दोबारा बोलिए")
+                          else -> {
+                              hold()
+                              if (!openWhatsapp(contact.second, text.take(2500))) reply("व्हाट्सएप नहीं खुल पाया")
+                              else if (ScreenService.instance == null) reply("लिख दिया है, Send आप दबाइए। स्क्रीन कंट्रोल बंद है")
+                              else pressSend(5) { sent ->
+                                  report(if (sent) "${contact.first} को भेज दिया" else "Send नहीं हो पाया: ${sendProblem()}। चैट देखकर आप दबाइए")
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          private fun JarvisService.pasteInto(name: String) {
+              val tries = if (has(name, "नोट", "note")) listOf(name, "notes", "google keep", "keep notes", "note") else listOf(name)
+              val pkg = tries.firstNotNullOfOrNull { appPackage(it) }
+              val intent = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
+              if (intent == null) {
+                  reply("$name ऐप नहीं मिला। कॉपी हुआ रहेगा, खोलकर पेस्ट करो बोलिए")
+                  return
+              }
+              hold()
+              try {
+                  startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+              } catch (e: Exception) {
+                  reply("$name नहीं खुल पाया")
+                  return
+              }
+              Handler(Looper.getMainLooper()).postDelayed({
+                  val done = ScreenService.instance?.pasteAnywhere() == true
+                  report(if (done) "$name में पेस्ट कर दिया" else "$name खुल गया है। लिखने वाले बॉक्स पर टैप करके पेस्ट करो बोलिए")
+              }, 2500)
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Script.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.content.Context
+          import java.io.File
+
+          // Script mode (Boss only): Jarvis plays its part of a script. Many scripts can be kept, each one a file.
+          // Lines look like "Boss - ..." and "Jarvis - ...". The scripts stay on the owner's phone.
+
+          object ScriptMode {
+              var active = false
+              var pointer = 0
+
+              class Turn(val boss: String, val jarvis: String)
+
+              private fun prefs(c: Context) = c.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+
+              private fun dir(c: Context): File = File(c.filesDir, "scripts").also { it.mkdirs() }
+
+              // The single script of version 11.2 becomes the first file
+              private fun moveOld(c: Context) {
+                  val old = prefs(c).getString("script_text", "").orEmpty()
+                  if (old.isNotEmpty()) {
+                      if (old.isNotBlank() && dir(c).listFiles().isNullOrEmpty()) {
+                          File(dir(c), "Script 1.txt").writeText(old)
+                          prefs(c).edit().putString("script_now", "Script 1").apply()
+                      }
+                      prefs(c).edit().remove("script_text").apply()
+                  }
+              }
+
+              // Newest first
+              fun names(c: Context): List<String> {
+                  moveOld(c)
+                  return (dir(c).listFiles() ?: emptyArray()).filter { it.name.endsWith(".txt") }
+                      .sortedByDescending { it.lastModified() }.map { it.name.removeSuffix(".txt") }
+              }
+
+              // The script that is played in script mode
+              fun current(c: Context): String {
+                  val chosen = prefs(c).getString("script_now", "").orEmpty()
+                  return if (chosen.isNotEmpty() && File(dir(c), "$chosen.txt").exists()) chosen else names(c).firstOrNull().orEmpty()
+              }
+
+              fun setCurrent(c: Context, name: String) = prefs(c).edit().putString("script_now", name).apply()
+
+              fun read(c: Context, name: String): String = try {
+                  File(dir(c), "$name.txt").readText()
+              } catch (e: Exception) {
+                  ""
+              }
+
+              private fun clean(name: String) = name.replace(Regex("[\\\\/:*?\"<>|]"), " ").trim().take(40)
+
+              fun create(c: Context): String {
+                  var n = 1
+                  while (File(dir(c), "Script $n.txt").exists()) n++
+                  val name = "Script $n"
+                  File(dir(c), "$name.txt").writeText("")
+                  return name
+              }
+
+              // Saves under the wanted name and gives back the name that was really used
+              fun save(c: Context, old: String, wanted: String, text: String): String {
+                  var name = clean(wanted).ifEmpty { old }
+                  if (name != old && File(dir(c), "$name.txt").exists()) name = old
+                  File(dir(c), "$name.txt").writeText(text)
+                  if (name != old) {
+                      File(dir(c), "$old.txt").delete()
+                      if (current(c) == old) setCurrent(c, name)
+                  }
+                  return name
+              }
+
+              fun delete(c: Context, name: String) {
+                  File(dir(c), "$name.txt").delete()
+                  if (prefs(c).getString("script_now", "") == name) setCurrent(c, "")
+              }
+
+              fun text(c: Context): String = read(c, current(c))
+
+              private val line = Regex("^(boss|बॉस|jarvis|जार्विस|जर्विस|जारविस|jarwis)\\s*[-–—:]\\s*(.*)$", RegexOption.IGNORE_CASE)
+
+              private fun isBoss(who: String) = who.lowercase().let { it == "boss" || it == "बॉस" }
+
+              // Each turn is what the boss says and what Jarvis answers to it. A first turn with no boss line is Jarvis opening.
+              fun turns(c: Context): List<Turn> {
+                  val list = mutableListOf<Array<String>>()
+                  var lastBoss = true
+                  for (raw in text(c).lines()) {
+                      val l = raw.trim()
+                      if (l.isEmpty()) continue
+                      val m = line.find(l)
+                      if (m == null) {
+                          if (list.isNotEmpty()) {
+                              val last = list.last()
+                              if (lastBoss) last[0] = last[0] + " " + l else last[1] = last[1] + " " + l
+                          }
+                          continue
+                      }
+                      val boss = isBoss(m.groupValues[1])
+                      val said = m.groupValues[2].trim()
+                      if (boss) {
+                          list.add(arrayOf(said, ""))
+                          lastBoss = true
+                      } else {
+                          if (list.isEmpty()) list.add(arrayOf("", said))
+                          else list.last()[1] = (list.last()[1] + " " + said).trim()
+                          lastBoss = false
+                      }
+                  }
+                  return list.map { Turn(it[0].trim(), it[1].trim()) }
+              }
+
+              private fun words(s: String): Set<String> =
+                  s.lowercase().replace(Regex("[^\\p{L}\\p{M}\\p{N} ]"), " ").split(" ").filter { it.isNotEmpty() }.toSet()
+
+              // The turn whose boss line is closest to what was said, looking at the next few first
+              fun match(turns: List<Turn>, said: String): Int? {
+                  val heard = words(said)
+                  if (heard.isEmpty()) return null
+                  var best = -1
+                  var bestScore = 0f
+                  val from = pointer.coerceIn(0, turns.size)
+                  val near = minOf(turns.size, from + 5)
+                  val order = (from until near) + (0 until from) + (near until turns.size)
+                  for (i in order) {
+                      val want = words(turns[i].boss)
+                      if (want.isEmpty()) continue
+                      val score = want.count { it in heard }.toFloat() / want.size
+                      if (score > bestScore + 0.001f) {
+                          best = i
+                          bestScore = score
+                      }
+                  }
+                  return if (best >= 0 && bestScore >= 0.45f) best else null
+              }
+
+              private val goodbyes = listOf(
+                  "वाह बॉस, वीडियो तैयार! अब मैं आम मोड में हूँ। अगली वीडियो की नई script हो तो बता देना",
+                  "बहुत बढ़िया रहा बॉस! अब मैं पहले जैसा हूँ। नई script बने तो मुझे समझा देना",
+                  "वीडियो बन गई, मज़ा आ गया! जब भी नई script हो, बस बोल देना",
+                  "शानदार शूट रहा बॉस। अब मैं आराम मोड में हूँ, अगली script का इंतज़ार रहेगा",
+                  "बधाई हो बॉस, वीडियो पूरी हुई! नई script तैयार हो तो मुझे बताना",
+                  "ये तो कमाल हो गया! अब मैं सामान्य मोड में हूँ। अगली वीडियो के लिए बुला लेना",
+                  "हो गया बॉस! अब कैमरा बंद, मैं हाज़िर हूँ। नई script आए तो बताइएगा",
+                  "बहुत मेहनत की आपने बॉस। अब मैं normal हूँ, नई script तैयार हो तो आवाज़ दे देना",
+                  "वीडियो पक्की रही! अगली बार भी मैं तैयार हूँ, बस नई script दे देना",
+                  "बढ़िया काम बॉस! अब मैं अपने असली रूप में हूँ। नई script हो तो ज़रूर बताना",
+                  "शूटिंग खत्म, अब एडिटिंग का मज़ा लीजिए! मैं यहीं हूँ, नई script बने तो बोल देना",
+                  "लाजवाब वीडियो बनी होगी बॉस! अब मैं आम मोड में हूँ। अगली script का इंतज़ार रहेगा",
+                  "काम खत्म, अब मैं फ्री! जब भी नई वीडियो बनानी हो, script मुझे समझा देना",
+                  "वाह बॉस, ये तो छा गई होगी! नई script हो तो मुझे बताना, मैं तैयार रहूँगा",
+                  "ठीक है बॉस, अब मैं रोज़ वाले मोड में आ गया। नई script बने तो बता दीजिएगा",
+                  "शाबाश बॉस! वीडियो पूरी हुई। अगली वीडियो की नई script मुझे बता देना",
+                  "मज़ा आ गया आज की वीडियो में! अब मैं सामान्य हूँ। नई script के लिए बस बुला लेना",
+                  "बहुत अच्छे बॉस! अब मैं सिर्फ़ आपका सहायक हूँ। नई script आए तो समझा देना",
+                  "कट! वीडियो हो गई। अब मैं normal मोड में हूँ, अगली script बताइएगा",
+                  "पूरी टीम की तरफ़ से बधाई बॉस! नई script बने तो मुझे बता देना")
+
+              private var lastGoodbye = -1
+
+              // A different line each time, never the same one twice in a row
+              fun goodbye(): String {
+                  var i = goodbyes.indices.random()
+                  while (i == lastGoodbye && goodbyes.size > 1) i = goodbyes.indices.random()
+                  lastGoodbye = i
+                  return goodbyes[i]
+              }
+          }
+
+          private fun mentionsScript(c: String) = listOf("स्क्रिप्ट", "script", "स्क्रीप्ट").any { c.contains(it) }
+
+          private fun scriptStart(c: String): Boolean {
+              if (c.contains("रिकॉर्ड") || c.contains(" कि ")) return false
+              val on = listOf("चालू", "शुरू", "स्टार्ट", "ऑन", "start", "on").any { c.contains(it) }
+              if (mentionsScript(c) && c.contains("मोड") && on) return true
+              return c.contains("वीडियो") && listOf("चालू करने वाला", "शुरू करने वाला", "बनाने वाला", "शूट करने").any { c.contains(it) }
+          }
+
+          private fun scriptEnd(c: String): Boolean {
+              if (c.contains(" कि ")) return false
+              if (listOf("वीडियो खत्म", "वीडियो ख़त्म", "वीडियो हो गया", "वीडियो बन गया", "वीडियो बन गई", "वीडियो तैयार", "वीडियो रेडी",
+                      "वीडियो ready", "वीडियो बना लिया", "एडिटिंग", "editing").any { c.contains(it) }) return true
+              return mentionsScript(c) && listOf("बंद", "ऑफ", "off", "खत्म").any { c.contains(it) }
+          }
+
+          fun isScriptCmd(c: String) = scriptStart(c) || scriptEnd(c)
+
+          // Out of script mode: back to the normal Jarvis, and the script is never mentioned again
+          private fun JarvisService.endScript() {
+              ScriptMode.active = false
+              ScriptMode.pointer = 0
+              reply(ScriptMode.goodbye())
+          }
+
+          // While script mode is on, everything said is matched against the script
+          fun JarvisService.scriptHandle(command: String): Boolean {
+              if (!ScriptMode.active || !boss()) return false
+              if (scriptEnd(command)) {
+                  endScript()
+                  return true
+              }
+              val turns = ScriptMode.turns(this)
+              val index = if (command.trim() in listOf("अगली लाइन", "next line", "next")) ScriptMode.pointer.takeIf { it < turns.size }
+                  else ScriptMode.match(turns, command)
+              if (index == null) {
+                  // Other talk during the video is ignored, not answered
+                  finishCommand()
+                  return true
+              }
+              ScriptMode.pointer = index + 1
+              val answer = turns[index].jarvis
+              if (answer.isEmpty()) finishCommand() else reply(answer)
+              return true
+          }
+
+          // Starting and ending script mode
+          fun JarvisService.scriptCmd(command: String): Boolean {
+              if (!boss() || !isScriptCmd(command)) return false
+              if (scriptEnd(command)) {
+                  endScript()
+                  return true
+              }
+              val turns = ScriptMode.turns(this)
+              if (turns.isEmpty()) {
+                  reply("पहले Settings के नीचे वाले Script बटन से script लिख दीजिए")
+                  return true
+              }
+              ScriptMode.active = true
+              ScriptMode.pointer = 0
+              val opening = turns.firstOrNull()?.takeIf { it.boss.isEmpty() && it.jarvis.isNotEmpty() }
+              if (opening != null) {
+                  ScriptMode.pointer = 1
+                  reply(opening.jarvis)
+              } else reply("ठीक है बॉस, script mode चालू। स्क्रिप्ट के हिसाब से चलूँगा")
+              return true
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Voice112.kt <<'EOF'
+          package com.jarvis.app
+
+          // Sentences added in versions 11.2 and 11.2.1 that must be taken whole and never split into pieces
+          fun isBig112(c: String) = isStudyCmd(c) || isClipCmd(c) || parseWaCall(c) != null || isYtChannel(c) ||
+              isAlarmOff(c) || parseShop(c) != null || parseLeave(c) != null || isIntroAsk(c, false)
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Alarm.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.content.Intent
+          import android.os.Build
+          import android.provider.AlarmClock
+
+          // "अलार्म बंद करो", "7 बजे का अलार्म डिलीट करो", "सारे अलार्म हटा दो". The phone's Clock app does the work.
+
+          private val alarmNames = listOf("अलार्म", "अलॉर्म", "alarm")
+          private val alarmOffNames = listOf("बंद", "बन्द", "ऑफ", "off", "रोक", "स्टॉप", "stop")
+          private val alarmDeleteNames = listOf("डिलीट", "delete", "हटा", "मिटा", "रद्द", "cancel")
+
+          fun isAlarmOff(c: String): Boolean {
+              if (c.contains(" कि ") || alarmNames.none { c.contains(it) }) return false
+              return alarmOffNames.any { c.contains(it) } || alarmDeleteNames.any { c.contains(it) }
+          }
+
+          fun JarvisService.alarmOff(command: String): Boolean {
+              if (!isAlarmOff(command)) return false
+              val delete = alarmDeleteNames.any { command.contains(it) }
+              val all = has(command, "सारे", "सभी", "सब ", "all")
+              val time = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(?:बजे|बजकर|am|pm|AM|PM)").find(command)
+              var hour = time?.groupValues?.get(1)?.toIntOrNull() ?: -1
+              val minute = time?.groupValues?.get(2)?.toIntOrNull() ?: 0
+              if (hour in 0..11 && has(command, "शाम", "रात", "दोपहर", "pm", "PM")) hour += 12
+              val mode = when {
+                  all -> AlarmClock.ALARM_SEARCH_MODE_ALL
+                  hour in 0..23 -> AlarmClock.ALARM_SEARCH_MODE_TIME
+                  else -> AlarmClock.ALARM_SEARCH_MODE_NEXT
+              }
+              val action = if (delete && Build.VERSION.SDK_INT >= 31) "android.intent.action.DELETE_ALARM" else AlarmClock.ACTION_DISMISS_ALARM
+              val intent = Intent(action).putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, mode).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              if (mode == AlarmClock.ALARM_SEARCH_MODE_TIME) {
+                  intent.putExtra(AlarmClock.EXTRA_HOUR, hour).putExtra(AlarmClock.EXTRA_MINUTES, minute)
+                      .putExtra(AlarmClock.EXTRA_IS_PM, hour >= 12)
+              }
+              try {
+                  startActivity(intent)
+                  val what = when {
+                      all -> "सारे alarm"
+                      mode == AlarmClock.ALARM_SEARCH_MODE_TIME -> "$hour बजे वाला alarm"
+                      else -> "अगला alarm"
+                  }
+                  reply("Clock ऐप से $what " + (if (delete) "हटाने" else "बंद करने") + " को कह दिया है। एक बार Clock ऐप में देख लीजिए")
+              } catch (e: Exception) {
+                  reply("इस phone का Clock ऐप ये बात नहीं मानता। Clock ऐप खोलकर alarm आप बंद कर दीजिए")
+              }
+              return true
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Shop.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Handler
+          import android.os.Looper
+
+          // "Flipkart पर iPhone की कीमत बताओ", "मीशो पर कुर्ती का दाम देखो". Jarvis opens the app, searches, and reads the first prices.
+
+          private class Shop(val key: String, val names: List<String>, val pkg: String, val url: String)
+
+          private val shops = listOf(
+              Shop("Flipkart", listOf("फ्लिपकार्ट", "फ्लिपकार्ड", "फ्लिप्कार्ट", "flipkart"), "com.flipkart.android", "https://www.flipkart.com/search?q="),
+              Shop("Meesho", listOf("मीशो", "मिशो", "मीशू", "meesho"), "com.meesho.supply", "https://www.meesho.com/search?q="))
+
+          private val priceNames = listOf("कीमत", "क़ीमत", "दाम", "रेट", "भाव", "price", "कितने का", "कितनी का", "कितने में")
+
+          private val skipWords = setOf("पर", "में", "पे", "की", "का", "के", "कीमत", "क़ीमत", "दाम", "रेट", "भाव", "price", "क्या", "है", "बताओ", "बता",
+              "दो", "देखो", "देख", "देखना", "जरा", "ज़रा", "मुझे", "अभी", "जार्विस", "jarvis", "कितने", "कितनी", "कितना", "सर्च", "search", "करके",
+              "करो", "कर", "चेक", "check", "पता", "लगाओ", "से", "ऐप", "app", "ढूँढो", "ढूंढो")
+
+          class ShopAsk(val shop: String, val item: String, val index: Int)
+
+          fun parseShop(c: String): ShopAsk? {
+              if (c.contains(" कि ") || priceNames.none { c.contains(it) }) return null
+              val index = shops.indexOfFirst { s -> s.names.any { c.contains(it) } }
+              if (index < 0) return null
+              var t = " $c "
+              for (w in shops[index].names) t = t.replace(w, " ")
+              val item = t.split(" ").filter { it.isNotEmpty() && it !in skipWords }.joinToString(" ")
+              if (item.isEmpty() || item.split(" ").size > 8) return null
+              return ShopAsk(shops[index].key, item, index)
+          }
+
+          // Pairs of (name, price) from the lines on the screen: a name line followed by a line with a rupee price
+          private fun pricesOn(screen: String): List<Pair<String, Int>> {
+              val out = mutableListOf<Pair<String, Int>>()
+              val rupee = Regex("(?:₹|Rs\\.?|रु\\.?)\\s?([0-9][0-9,]*)")
+              var title = ""
+              for (raw in screen.lines()) {
+                  val l = raw.trim()
+                  if (l.isEmpty()) continue
+                  val m = rupee.find(l)
+                  if (m != null) {
+                      val value = m.groupValues[1].replace(",", "").toIntOrNull()
+                      if (value != null && value > 0 && title.isNotEmpty()) out.add(title.take(45) to value)
+                      title = ""
+                  } else if (l.length in 8..120 && !l.contains("%")) title = l
+                  if (out.size >= 3) break
+              }
+              return out
+          }
+
+          fun JarvisService.shop(command: String): Boolean {
+              val ask = parseShop(command) ?: return false
+              if (locked()) {
+                  reply("पहले फोन unlock कीजिए")
+                  return true
+              }
+              if (ScreenService.instance == null) {
+                  reply("पहले ऐप में स्क्रीन कंट्रोल चालू कीजिए")
+                  return true
+              }
+              val shop = shops[ask.index]
+              val intent = Intent(Intent.ACTION_VIEW, Uri.parse(shop.url + Uri.encode(ask.item))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              if (packageManager.getLaunchIntentForPackage(shop.pkg) != null) intent.setPackage(shop.pkg)
+              hold()
+              try {
+                  startActivity(intent)
+              } catch (e: Exception) {
+                  report("${shop.key} खुल नहीं पाया")
+                  return true
+              }
+              val main = Handler(Looper.getMainLooper())
+              fun look(left: Int) {
+                  main.postDelayed({
+                      val found = pricesOn(ScreenService.instance?.read().orEmpty())
+                      when {
+                          found.isNotEmpty() -> report("${shop.key} पर ${ask.item} के पहले नतीजे: " +
+                              found.joinToString("। ") { "${it.first}, ${it.second} रुपये" } + "। ऐप के पहले नतीजे हर बार वही सामान नहीं होते, एक बार देख लीजिए")
+                          left > 0 -> look(left - 1)
+                          else -> report("कीमत पढ़ नहीं पाया। ${shop.key} की screen पर देख लीजिए")
+                      }
+                  }, 2500)
+              }
+              look(6)
+              return true
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Leave.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.content.Intent
+          import android.os.Handler
+          import android.os.Looper
+          import java.text.Normalizer
+
+          // "व्हाट्सएप पर Study group छोड़ दो", "टेलीग्राम से Friends ग्रुप छोड़ो". Always asks first.
+
+          private val leaveNames = listOf("छोड", "लेफ्ट", "leave", "left", "बाहर निकल", "exit", "निकल जा")
+          private val groupNames = listOf("ग्रुप", "group")
+          private val whatsappNames = listOf("व्हाट्सएप", "व्हाट्सऐप", "वाट्सएप", "व्हाट्सअप", "whatsapp")
+          private val telegramNames = listOf("टेलीग्राम", "टेलिग्राम", "टेलेग्राम", "telegram")
+
+          private val leaveSkip = setOf("पर", "से", "को", "में", "छोड़", "छोड", "दो", "दे", "करो", "कर", "अभी", "जार्विस", "jarvis", "वाला", "वाले",
+              "नाम", "का", "की", "के", "मुझे", "मैं", "चाहता", "चाहती", "हूँ", "हूं", "निकालो", "निकाल", "लेफ्ट", "leave", "left", "exit", "ग्रुप",
+              "group", "को", "प्लीज", "please", "जा", "रहा", "रही", "होना", "है")
+
+          class LeaveAsk(val app: String, val group: String)
+
+          private fun plain(c: String) = Normalizer.normalize(c, Normalizer.Form.NFD).replace("\u093C", "")
+
+          fun parseLeave(raw: String): LeaveAsk? {
+              val c = plain(raw)
+              if (c.contains(" कि ") || leaveNames.none { c.contains(it) } || groupNames.none { c.contains(it) }) return null
+              val app = when {
+                  telegramNames.any { c.contains(it) } -> "telegram"
+                  whatsappNames.any { c.contains(it) } -> "whatsapp"
+                  else -> ""
+              }
+              var t = " $c "
+              for (w in whatsappNames + telegramNames) t = t.replace(w, " ")
+              val group = t.split(" ").filter { it.isNotEmpty() && it !in leaveSkip }.joinToString(" ")
+              if (group.split(" ").size > 6) return null
+              return LeaveAsk(app, group)
+          }
+
+          private fun JarvisService.pickApp(app: String, then: (String) -> Unit) {
+              if (app.isNotEmpty()) {
+                  then(app)
+                  return
+              }
+              ask("किस ऐप में, व्हाट्सएप या टेलीग्राम?") { answer ->
+                  val a = answer.lowercase()
+                  when {
+                      telegramNames.any { a.contains(it) } -> then("telegram")
+                      whatsappNames.any { a.contains(it) } -> then("whatsapp")
+                      else -> reply("समझ नहीं आया, ग्रुप नहीं छोड़ा")
+                  }
+              }
+          }
+
+          private fun JarvisService.pickGroup(group: String, then: (String) -> Unit) {
+              if (group.isNotEmpty()) {
+                  then(group)
+                  return
+              }
+              ask("कौन सा ग्रुप छोड़ना है?") { answer ->
+                  val g = answer.trim()
+                  if (g.isEmpty()) reply("ग्रुप का नाम समझ नहीं आया") else then(g)
+              }
+          }
+
+          fun JarvisService.leaveGroup(command: String): Boolean {
+              val plan = parseLeave(command) ?: return false
+              if (locked()) {
+                  reply("पहले फोन unlock कीजिए")
+                  return true
+              }
+              if (ScreenService.instance == null) {
+                  reply("पहले ऐप में स्क्रीन कंट्रोल चालू कीजिए")
+                  return true
+              }
+              pickApp(plan.app) { app ->
+                  pickGroup(plan.group) { group ->
+                      val name = if (app == "telegram") "टेलीग्राम" else "व्हाट्सएप"
+                      ask("$name पर $group ग्रुप छोड़ दूँ?") { answer ->
+                          if (isYes(answer)) LeaveRun(this, app, group).start() else reply("ठीक है, ग्रुप नहीं छोड़ा")
+                      }
+                  }
+              }
+              return true
+          }
+
+          private class LeaveRun(val s: JarvisService, val app: String, val group: String) {
+              private val main = Handler(Looper.getMainLooper())
+              private val pkg = if (app == "telegram") "org.telegram.messenger" else "com.whatsapp"
+
+              private fun screen() = ScreenService.instance
+              private fun inApp() = screen()?.activePackage()?.startsWith(if (app == "telegram") "org.telegram" else "com.whatsapp") == true
+
+              private fun poll(tries: Int, delay: Long, action: () -> Boolean, then: (Boolean) -> Unit) {
+                  fun go(left: Int) {
+                      main.postDelayed({
+                          if (action()) then(true) else if (left > 0) go(left - 1) else then(false)
+                      }, delay)
+                  }
+                  go(tries)
+              }
+
+              private fun fail(why: String) = s.report("$group ग्रुप नहीं छोड़ पाया: $why। ऐप में जाकर खुद छोड़ दीजिए")
+
+              fun start() {
+                  s.hold()
+                  val intent = s.packageManager.getLaunchIntentForPackage(pkg)
+                  if (intent == null) {
+                      s.report("ये ऐप फोन में नहीं मिला")
+                      return
+                  }
+                  s.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                  poll(6, 1500, { inApp() && screen()?.click("search", "खोजें", "खोज") == true }) { ok ->
+                      if (!ok) fail("खोज का बटन नहीं मिला") else typeName()
+                  }
+              }
+
+              private fun typeName() {
+                  main.postDelayed({
+                      if (screen()?.typeAnywhere(group) != true) fail("नाम लिख नहीं पाया")
+                      else main.postDelayed({ openChat() }, 2000)
+                  }, 1000)
+              }
+
+              private fun openChat() {
+                  poll(4, 1200, { inApp() && screen()?.openFirst() == true }) { ok ->
+                      if (!ok) fail("ग्रुप नहीं मिला") else menu()
+                  }
+              }
+
+              private fun isLeave(l: String) = l.contains("exit group") || l.contains("ग्रुप से बाहर") || l.contains("leave group") ||
+                  l.contains("delete and leave") || l.contains("ग्रुप छोड़")
+
+              // The three dots at the top, then the "exit" line (sometimes under "More")
+              private fun menu() {
+                  main.postDelayed({
+                      poll(4, 1200, { inApp() && screen()?.clickIf { l -> l.contains("more options") || l.contains("अधिक विकल्प") } == true }) { opened ->
+                          if (!opened) fail("मेन्यू नहीं खुला")
+                          else poll(3, 1000, { screen()?.clickIf { l -> isLeave(l) } == true }) { found ->
+                              if (found) confirm()
+                              else poll(3, 1000, { screen()?.clickIf { l -> l == "more" || l == "और" } == true }) { more ->
+                                  if (!more) fail("बाहर निकलने का विकल्प नहीं मिला")
+                                  else poll(3, 1000, { screen()?.clickIf { l -> isLeave(l) } == true }) { last ->
+                                      if (last) confirm() else fail("बाहर निकलने का विकल्प नहीं मिला")
+                                  }
+                              }
+                          }
+                      }
+                  }, 1500)
+              }
+
+              private fun confirm() {
+                  poll(4, 1000, { screen()?.clickIf { l -> l == "exit" || l == "बाहर निकलें" || l == "leave" || l == "delete and leave group" || l == "leave group" } == true }) { ok ->
+                      if (ok) s.report("$group ग्रुप छोड़ने की कोशिश कर ली है, एक बार जाँच लीजिए")
+                      else fail("आखिरी पुष्टि का बटन नहीं मिला")
+                  }
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Intro.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.content.Context
+
+          // What Jarvis says when anyone asks about its owner: the introduction the owner wrote, not just the name
+
+          object Intro {
+              // Empty when the owner has not written one yet
+              fun custom(c: Context): String =
+                  c.getSharedPreferences("jarvis", Context.MODE_PRIVATE).getString("owner_intro", "").orEmpty().trim()
+          }
+
+          private val introAsk = listOf("कौन", "बारे में", "बारे मे", "about", "who is", "who's", "परिचय", "introduction", "इंट्रोडक्शन", "intro", "जानकारी")
+          private val ownerWords = listOf("प्रयास", "प्रयाश", "prayas", "prayash", "बॉस", "boss", "मालिक", "owner", "बनाने वाले", "बनाने वाला",
+              "creator", "developer", "डेवलपर")
+
+          // The boss asking "मेरे बारे में बताओ" also gets his own introduction. Anyone else asking that means themselves.
+          fun isIntroAsk(c: String, boss: Boolean): Boolean {
+              if (c.contains(" को ") || c.contains(" कि ")) return false
+              if (ownerWords.any { c.contains(it) } && introAsk.any { c.contains(it) }) return true
+              return boss && listOf("मेरे बारे में", "मेरा परिचय", "मेरा introduction", "about me").any { c.contains(it) }
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Privacy.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.app.admin.DeviceAdminReceiver
+          import android.app.admin.DevicePolicyManager
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.media.AudioAttributes
+          import android.media.AudioFormat
+          import android.media.AudioManager
+          import android.media.AudioTrack
+          import android.os.Handler
+          import android.os.Looper
+          import android.os.PowerManager
+          import android.os.Vibrator
+          import kotlin.math.PI
+          import kotlin.math.abs
+          import kotlin.math.sin
+
+          // Privacy mode: a siren when someone else fails to unlock the phone
+
+          class JarvisAdmin : DeviceAdminReceiver() {
+              override fun onPasswordFailed(context: Context, intent: Intent) {
+                  Privacy.failed(context)
+              }
+
+              override fun onPasswordSucceeded(context: Context, intent: Intent) {
+                  Privacy.unlocked(context)
+              }
+          }
+
+          object Privacy {
+              private const val FAILS_FOR_SIREN = 2
+
+              private fun prefs(c: Context) = c.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+
+              private fun admin(c: Context) = ComponentName(c, JarvisAdmin::class.java)
+
+              fun adminOn(c: Context): Boolean =
+                  (c.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager).isAdminActive(admin(c))
+
+              fun askAdmin(c: Context) {
+                  try {
+                      c.startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                          .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin(c))
+                          .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, Roman.of("गलत unlock की कोशिश पर siren बजाने के लिए"))
+                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                  } catch (e: Exception) {
+                  }
+              }
+
+              fun sirenOn(c: Context) = prefs(c).getBoolean("privacy_siren", false)
+
+              fun setSiren(c: Context, on: Boolean) {
+                  prefs(c).edit().putBoolean("privacy_siren", on).putInt("privacy_fails", 0).apply()
+              }
+
+              // Two wrong tries within ten minutes start the siren
+              fun failed(c: Context) {
+                  if (!sirenOn(c)) return
+                  val now = System.currentTimeMillis()
+                  val p = prefs(c)
+                  val fails = if (now - p.getLong("privacy_last", 0L) > 10 * 60 * 1000L) 1 else p.getInt("privacy_fails", 0) + 1
+                  p.edit().putInt("privacy_fails", fails).putLong("privacy_last", now).apply()
+                  if (fails >= FAILS_FOR_SIREN) Siren.start(c)
+              }
+
+              // The right lock was used: the siren stops
+              fun unlocked(c: Context) {
+                  prefs(c).edit().putInt("privacy_fails", 0).apply()
+                  Siren.stop()
+              }
+
+              fun test(c: Context) {
+                  Siren.start(c)
+                  Handler(Looper.getMainLooper()).postDelayed({ Siren.stop() }, 4000)
+              }
+          }
+
+          // The same rising and falling tone as the Safe Mode siren, played from the app itself
+          object Siren {
+              private var track: AudioTrack? = null
+              private var lock: PowerManager.WakeLock? = null
+              private var vibrator: Vibrator? = null
+              private var audio: AudioManager? = null
+              private val main = Handler(Looper.getMainLooper())
+
+              // Turns the volume back up if someone lowers it
+              private val loud = object : Runnable {
+                  override fun run() {
+                      try {
+                          audio?.setStreamVolume(AudioManager.STREAM_ALARM, audio!!.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
+                      } catch (e: Exception) {
+                      }
+                      main.postDelayed(this, 400)
+                  }
+              }
+
+              private val timeout = Runnable { stop() }
+
+              fun start(c: Context) {
+                  if (track != null) return
+                  val app = c.applicationContext
+                  val rate = 22050
+                  var phase = 0.0
+                  val wave = ShortArray(rate) { i ->
+                      val swing = 1 - abs(2.0 * i / rate - 1)
+                      phase += 2 * PI * (700 + 900 * swing) / rate
+                      (if (sin(phase) >= 0) 30000 else -30000).toShort()
+                  }
+                  val t = AudioTrack.Builder()
+                      .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                          .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                      .setAudioFormat(AudioFormat.Builder().setSampleRate(rate)
+                          .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                          .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                      .setTransferMode(AudioTrack.MODE_STATIC)
+                      .setBufferSizeInBytes(wave.size * 2)
+                      .build()
+                  t.write(wave, 0, wave.size)
+                  t.setLoopPoints(0, wave.size, -1)
+                  audio = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                  main.post(loud)
+                  t.play()
+                  track = t
+                  val vib = app.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                  @Suppress("DEPRECATION")
+                  vib.vibrate(longArrayOf(0, 600, 300), 0)
+                  vibrator = vib
+                  lock = (app.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:siren").also { it.acquire(100000L) }
+                  // It does not go on for ever
+                  main.postDelayed(timeout, 90000)
+              }
+
+              fun stop() {
+                  main.removeCallbacks(loud)
+                  main.removeCallbacks(timeout)
+                  try {
+                      track?.stop()
+                      track?.release()
+                  } catch (e: Exception) {
+                  }
+                  track = null
+                  try {
+                      vibrator?.cancel()
+                  } catch (e: Exception) {
+                  }
+                  vibrator = null
+                  lock?.let { if (it.isHeld) it.release() }
+                  lock = null
+              }
           }
           EOF
           mkdir -p app/src/main/assets
