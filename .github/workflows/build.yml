@@ -42,6 +42,11 @@ jobs:
           }
           EOF
 
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx3g
+          EOF
+
           cat > app/build.gradle <<'EOF'
           plugins {
               id 'com.android.application'
@@ -54,8 +59,8 @@ jobs:
                   applicationId 'com.jarvis.app'
                   minSdk 26
                   targetSdk 34
-                  versionCode 14
-                  versionName '11.2.1'
+                  versionCode 16
+                  versionName '11.3'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -66,6 +71,7 @@ jobs:
           dependencies {
               implementation 'net.java.dev.jna:jna:5.13.0@aar'
               implementation 'com.alphacephei:vosk-android:0.3.47@aar'
+              implementation 'com.google.mlkit:face-detection:16.1.6'
           }
           EOF
 
@@ -100,6 +106,7 @@ jobs:
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
               <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
               <uses-feature android:name="android.hardware.camera" android:required="false" />
               <uses-feature android:name="android.hardware.telephony" android:required="false" />
@@ -187,6 +194,8 @@ jobs:
                   <activity android:name=".StudySiteActivity" android:exported="false"
                       android:configChanges="orientation|screenSize|keyboardHidden" />
                   <receiver android:name=".StudyReceiver" android:exported="false" />
+                  <service android:name=".WatchService" android:exported="false" android:foregroundServiceType="camera" />
+                  <activity android:name=".IntrudersActivity" android:exported="false" />
                   <receiver android:name=".JarvisAdmin" android:exported="true"
                       android:permission="android.permission.BIND_DEVICE_ADMIN">
                       <meta-data android:name="android.app.device_admin" android:resource="@xml/device_admin" />
@@ -530,7 +539,7 @@ jobs:
 
               private fun aboutPage() {
                   text("About", 22f, cyan)
-                  text("J A R V I S  ·  Version 11.2.1")
+                  text("J A R V I S  ·  Version 11.3")
                   // Seven taps on the name lead to Boss mode, which needs the owner's code
                   text("Developed by Prayash Kumar Kalita").setOnClickListener {
                       if (++nameTaps >= 7) {
@@ -586,8 +595,10 @@ jobs:
                   text("Versions", 20f, cyan)
                   val base = "https://github.com/bk942346-dotcom/jarvis/releases"
                   val all = listOf(
-                      Triple("11.2.1", "Alarm बंद और delete, Flipkart और Meesho पर कीमत, group छोड़ना, मेरा introduction, कई script files, गलत unlock पर siren",
+                      Triple("11.3", "Camera guard: चेहरे से पहचान, कोई फोन छुए तो बोलना और फोटो, कमरे की निगरानी",
                           "latest/download/app-debug.apk"),
+                      Triple("11.2.2", "YouTube पर कोई भी वीडियो, Alarm बंद और delete, Flipkart और Meesho पर कीमत, group छोड़ना, मेरा introduction, कई script files, गलत unlock पर siren",
+                          ""),
                       Triple("11.2", "Study mode, WhatsApp call, YouTube channel का वीडियो, copy और paste, Script mode, Dark और Day mode",
                           ""),
                       Triple("11.1", "Emergency Mode, selfie और photo, screen time, phone के music app में गाना, memory चुनकर मिटाना, speaker और YouTube के सुधार",
@@ -644,7 +655,9 @@ jobs:
                       "Alarm · 'अलार्म बंद करो' · '7 बजे का अलार्म डिलीट करो' · 'सारे अलार्म हटाओ' · नया, जाँचिए",
                       "कीमत · 'फ्लिपकार्ट पर iPhone की कीमत बताओ' · 'मीशो पर कुर्ती का दाम देखो' · नया, जाँचिए",
                       "Group छोड़ना · 'व्हाट्सएप पर Study group छोड़ दो' · पहले पूछता है · नया, जाँचिए",
-                      "Privacy mode · Settings में · गलत unlock की दो कोशिश पर siren · नया")
+                      "Privacy mode · Settings में · गलत unlock की दो कोशिश पर siren · नया",
+                      "Camera guard · Privacy mode में · चेहरा सेव करें · कोई और फोन छुए तो बोलेगा और फोटो रखेगा · नया, जाँचिए",
+                      "कमरे की निगरानी · 'मैं बाहर जा रहा हूँ, कमरे में कोई आए तो फोटो लेना' · 'मैं आ गया' · 'कौन आया था' · नया, जाँचिए")
                   tasks.forEachIndexed { i, task -> text("${i + 1}. $task", 15f) }
               }
 
@@ -905,7 +918,56 @@ jobs:
                       }
                   }
                   button("🔊 Siren टेस्ट (4 सेकंड)") { Privacy.test(this) }
-                  text("📷 Camera को चेहरे की पहचान से बंद रखना अगले version में आएगा।", 14f)
+                  text("📷 Camera guard", 18f, cyan)
+                  text("Camera से आपका चेहरा पहचानकर, कोई और फोन छुए तो Jarvis बोलेगा 'बॉस, कोई आपका फोन छू रहा है' और उसकी फोटो रखेगा। आपका चेहरा दिखते ही चुप हो जाएगा। " +
+                      "'मैं बाहर जा रहा हूँ' बोलने पर कमरे में आने वालों की फोटो भी लेगा। चेहरे की पहचान नाप से अंदाज़ा लगाकर होती है, पक्का सबूत नहीं, इसलिए पहले test कर लीजिए।", 14f)
+                  text(if (Watch.hasFace(this)) "आपका चेहरा सेव है ✓" else "आपका चेहरा अभी सेव नहीं है", 14f, cyan)
+                  button("🙂 मेरा चेहरा सेव करें") {
+                      if (!granted(Manifest.permission.CAMERA)) requestPermissions(arrayOf(Manifest.permission.CAMERA), 3)
+                      else {
+                          Watch.enroll(this)
+                          toast("फोन की तरफ सीधे देखिए, करीब 15 सेकंड")
+                      }
+                  }
+                  val watching = Watch.running()
+                  button(if (watching) "Camera guard: चालू" else "Camera guard चालू करें", watching) {
+                      if (watching) {
+                          prove("पहचान की जाँच") {
+                              Watch.stop(this)
+                              open("privacy")
+                          }
+                      } else if (!granted(Manifest.permission.CAMERA)) {
+                          requestPermissions(arrayOf(Manifest.permission.CAMERA), 3)
+                      } else {
+                          Watch.start(this)
+                          android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (page == "privacy") open("privacy") }, 900)
+                      }
+                  }
+                  button(if (Watch.always(this)) "तरीका: हर समय camera चालू" else "तरीका: हिले या screen जले तब") {
+                      Watch.setAlways(this, !Watch.always(this))
+                      open("privacy")
+                  }
+                  button("पहचान की सख्ती: " + Watch.strictName(this)) {
+                      Watch.cycleStrict(this)
+                      open("privacy")
+                  }
+                  button("🔍 मुझे पहचानो (test)") {
+                      if (!Watch.running()) toast("पहले Camera guard चालू कीजिए")
+                      else {
+                          Watch.test(this)
+                          toast("फोन की तरफ देखिए")
+                      }
+                  }
+                  val inRoom = WatchService.instance?.inRoom() == true
+                  button(if (inRoom) "🚪 कमरे की निगरानी बंद करें" else "🚪 कमरे की निगरानी चालू करें", inRoom) {
+                      val svc = WatchService.instance
+                      if (svc == null) toast("पहले Camera guard चालू कीजिए")
+                      else {
+                          svc.room(!inRoom)
+                          open("privacy")
+                      }
+                  }
+                  button("📸 कौन आया था (फोटो)") { startActivity(Intent(this, IntrudersActivity::class.java)) }
               }
 
 
@@ -2177,7 +2239,7 @@ jobs:
                   if (!ringing) {
                       // Dictated words are typed, never run as a command
                       if ((command.startsWith("लिखो ") || command.startsWith("टाइप करो ")) && extra(command)) return
-                      if (self(command) || away(command) || scriptCmd(command) || study(command) || waCall(command) || ytChannel(command) || clip(command) || alarmOff(command) || shop(command) || leaveGroup(command)) return
+                      if (self(command) || away(command) || scriptCmd(command) || study(command) || waCall(command) || ytChannel(command) || clip(command) || alarmOff(command) || shop(command) || leaveGroup(command) || watchCmd(command)) return
                       val words = parseMessage(command)
                       if (words != null) {
                           message(words.first, words.second, words.third)
@@ -3826,7 +3888,7 @@ jobs:
                           "মোক প্ৰয়াস কুমাৰ কলিতাই বনাইছে, আৰু তেওঁৱেই মোৰ বছ"))
                   }
                   isVersion(command) -> reply(
-                      "यह वर्जन 11.2.1 है। इसमें अलार्म बंद और डिलीट, फ्लिपकार्ट और मीशो पर कीमत, ग्रुप छोड़ना, मेरा परिचय, " +
+                      "यह वर्जन 11.3 है। इसमें कैमरा गार्ड और चेहरे की पहचान, कमरे की निगरानी, अलार्म बंद और डिलीट, फ्लिपकार्ट और मीशो पर कीमत, ग्रुप छोड़ना, मेरा परिचय, " +
                       "कई स्क्रिप्ट फाइलें और गलत अनलॉक पर सायरन नया है")
                   else -> return false
               }
@@ -6573,9 +6635,9 @@ jobs:
           // "डिम्पू बरुआ का पॉपुलर वीडियो खोलो" opens a channel's most popular video.
           // Like, subscribe and comment are done only when they are said, in the order they are said.
 
-          class YtPlan(val channel: String, val steps: List<String>, val comment: String?, val latest: Boolean)
+          class YtPlan(val channel: String, val steps: List<String>, val comment: String?, val latest: Boolean, val any: Boolean = false)
 
-          private val videoOpen = listOf("खोलो", "खोल दो", "खोलिए", "निकालो", "निकाल", "चलाओ", "दिखाओ", "ओपन", "open", "लगाओ", "देखना", "देखो", "play")
+          private val videoOpen = listOf("खोलो", "खोल दो", "खोलिए", "निकालो", "निकाल", "चलाओ", "दिखाओ", "ओपन", "open", "लगाओ", "देखना", "देखो", "प्ले", "play")
           private val notChannel = listOf("रिकॉर्ड", "गाना", "सॉन्ग", "मैसेज", "फोटो", "गैलरी", "स्क्रीन", "कॉल", "लिखो ")
           private val thisChannel = setOf("इस", "इसी", "उस", "उसी", "चैनल", "इस चैनल", "इसी चैनल", "उस चैनल", "यह", "ये")
 
@@ -6603,6 +6665,11 @@ jobs:
               var t = raw.replace(Regex("(?:यूट्यूब|youtube|यू ट्यूब)(?: (?:पर|पे|में|खोलकर|खोल कर|ओपन करके))?"), " ")
                   .replace(Regex("\\s+"), " ").trim()
               for (lead in listOf("अब ", "फिर ", "एक ", "जार्विस ", "jarvis ")) t = t.removePrefix(lead)
+              // "यूट्यूब पर कोई भी वीडियो चलाकर लाइक, कमेंट और सब्सक्राइब करो": no channel, the first video will do
+              if (listOf("कोई भी", "कोई एक", "कोई सा", "any video").any { t.contains(it) }) {
+                  val wanted = stepsOf(raw)
+                  if (wanted.isNotEmpty()) return YtPlan("", wanted, null, false, true)
+              }
               val m = channelForm.find(t) ?: return null
               var name = m.groupValues[1].replace("चैनल", " ").replace(Regex("\\s+"), " ").trim()
               if (name.split(" ").size > 5) return null
@@ -6633,7 +6700,7 @@ jobs:
                   reply("पहले ऐप में स्क्रीन कंट्रोल चालू कीजिए")
                   return true
               }
-              if (plan.channel.isEmpty()) {
+              if (plan.channel.isEmpty() && !plan.any) {
                   ask("किस चैनल का वीडियो खोलूँ?") { answer ->
                       val name = answer.replace("चैनल", " ").replace(Regex("\\s+"), " ").trim()
                       if (name.isEmpty()) reply("चैनल का नाम समझ नहीं आया")
@@ -6645,7 +6712,8 @@ jobs:
               return true
           }
 
-          private fun commentPrompt(channel: String) = "YouTube चैनल '" + channel + "' के एक वीडियो के लिए एक छोटा, प्यारा और सच्ची तारीफ़ वाला कमेंट हिंदी में लिखो। " +
+          private fun commentPrompt(channel: String) = (if (channel.isBlank()) "एक YouTube वीडियो" else "YouTube चैनल '" + channel + "' के एक वीडियो") +
+              " के लिए एक छोटा, प्यारा और सच्ची तारीफ़ वाला कमेंट हिंदी में लिखो। " +
               "एक या दो वाक्य, एक emoji, और सिर्फ़ कमेंट का लिखा हुआ, कोई और शब्द नहीं।"
 
           private val sweetComments = listOf(
@@ -6672,9 +6740,30 @@ jobs:
                   go(tries)
               }
 
+              // No channel was named: the first video on the YouTube home page
+              private fun startAny() {
+                  val intent = s.packageManager.getLaunchIntentForPackage("com.google.android.youtube")
+                  if (intent == null) {
+                      s.report("YouTube ऐप नहीं मिला")
+                      return
+                  }
+                  s.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                  poll(7, 2000, { onYoutube() && screen()?.openFirst() == true }) { ok ->
+                      if (!ok) s.report("वीडियो नहीं खोल पाया। YouTube खुला है, एक वीडियो आप खोल दीजिए")
+                      else {
+                          done.add("एक वीडियो खोल दिया")
+                          main.postDelayed({ next(0) }, 3500)
+                      }
+                  }
+              }
+
               fun start() {
                   s.quietForMedia()
                   s.hold()
+                  if (plan.any) {
+                      startAny()
+                      return
+                  }
                   val url = "https://www.youtube.com/results?search_query=" + Uri.encode(plan.channel) + "&sp=EgIQAg%253D%253D"
                   val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.google.android.youtube")
                       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -7158,9 +7247,9 @@ jobs:
           cat > app/src/main/java/com/jarvis/app/Voice112.kt <<'EOF'
           package com.jarvis.app
 
-          // Sentences added in versions 11.2 and 11.2.1 that must be taken whole and never split into pieces
+          // Sentences added in versions 11.2 to 11.3 that must be taken whole and never split into pieces
           fun isBig112(c: String) = isStudyCmd(c) || isClipCmd(c) || parseWaCall(c) != null || isYtChannel(c) ||
-              isAlarmOff(c) || parseShop(c) != null || parseLeave(c) != null || isIntroAsk(c, false)
+              isAlarmOff(c) || parseShop(c) != null || parseLeave(c) != null || isIntroAsk(c, false) || isWatchCmd(c)
           EOF
           cat > app/src/main/java/com/jarvis/app/Alarm.kt <<'EOF'
           package com.jarvis.app
@@ -7545,6 +7634,7 @@ jobs:
 
               // Two wrong tries within ten minutes start the siren
               fun failed(c: Context) {
+                  Watch.trigger()
                   if (!sirenOn(c)) return
                   val now = System.currentTimeMillis()
                   val p = prefs(c)
@@ -7555,6 +7645,7 @@ jobs:
 
               // The right lock was used: the siren stops
               fun unlocked(c: Context) {
+                  Watch.ownerNear()
                   prefs(c).edit().putInt("privacy_fails", 0).apply()
                   Siren.stop()
               }
@@ -7638,6 +7729,735 @@ jobs:
                   lock?.let { if (it.isHeld) it.release() }
                   lock = null
               }
+          }
+          EOF
+          cat > app/src/main/java/com/jarvis/app/Watch.kt <<'EOF'
+          package com.jarvis.app
+
+          import android.Manifest
+          import android.app.Activity
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.content.pm.PackageManager
+          import android.content.pm.ServiceInfo
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.graphics.Color
+          import android.graphics.ImageFormat
+          import android.graphics.Matrix
+          import android.graphics.Rect
+          import android.graphics.SurfaceTexture
+          import android.graphics.YuvImage
+          import android.hardware.Camera
+          import android.hardware.Sensor
+          import android.hardware.SensorEvent
+          import android.hardware.SensorEventListener
+          import android.hardware.SensorManager
+          import android.media.AudioManager
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.speech.tts.TextToSpeech
+          import android.widget.Button
+          import android.widget.ImageView
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
+          import com.google.mlkit.vision.common.InputImage
+          import com.google.mlkit.vision.face.Face
+          import com.google.mlkit.vision.face.FaceContour
+          import com.google.mlkit.vision.face.FaceDetection
+          import com.google.mlkit.vision.face.FaceDetector
+          import com.google.mlkit.vision.face.FaceDetectorOptions
+          import com.google.mlkit.vision.face.FaceLandmark
+          import java.io.ByteArrayOutputStream
+          import java.io.File
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+          import kotlin.math.abs
+          import kotlin.math.hypot
+          import kotlin.math.sqrt
+
+          // Camera guard: the front camera tells the owner from other people.
+          // Someone else touches the phone: Jarvis says so and keeps their photo. The owner's face makes it quiet again.
+          // Room watch: while the owner is away, photos of whoever comes into view.
+          // The face check compares the shape of the face by measurement. It is an estimate, not a proof.
+
+          object Watch {
+              private fun prefs(c: Context) = c.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+
+              @Volatile
+              var quietUntil = 0L
+
+              fun running() = WatchService.instance != null
+
+              fun armed(c: Context) = prefs(c).getBoolean("watch_armed", false)
+
+              // The owner is here: no alarm for a few minutes
+              fun ownerNear(minutes: Int = 3) {
+                  quietUntil = System.currentTimeMillis() + minutes * 60000L
+              }
+
+              // ---------- the owner's face ----------
+
+              fun hasFace(c: Context) = face(c) != null
+
+              fun face(c: Context): FloatArray? =
+                  prefs(c).getString("face_sig", "").orEmpty().split(",").mapNotNull { it.toFloatOrNull() }.toFloatArray().takeIf { it.isNotEmpty() }
+
+              fun saveFace(c: Context, sig: FloatArray) {
+                  prefs(c).edit().putString("face_sig", sig.joinToString(",")).apply()
+              }
+
+              // 0 strict, 1 normal, 2 loose
+              private fun strict(c: Context) = prefs(c).getInt("watch_strict", 1)
+
+              fun cycleStrict(c: Context) = prefs(c).edit().putInt("watch_strict", (strict(c) + 1) % 3).apply()
+
+              fun strictName(c: Context) = listOf("सख्त", "सामान्य", "ढीला")[strict(c)]
+
+              fun limit(c: Context): Float = when (strict(c)) {
+                  0 -> 0.045f
+                  2 -> 0.080f
+                  else -> 0.060f
+              }
+
+              fun always(c: Context) = prefs(c).getBoolean("watch_always", false)
+
+              fun setAlways(c: Context, on: Boolean) {
+                  prefs(c).edit().putBoolean("watch_always", on).apply()
+                  WatchService.instance?.applyMode()
+              }
+
+              // ---------- photos ----------
+
+              fun dir(c: Context): File = File(c.filesDir, "intruders").also { it.mkdirs() }
+
+              fun photos(c: Context): List<File> =
+                  (dir(c).listFiles() ?: emptyArray()).filter { it.name.endsWith(".jpg") }.sortedByDescending { it.lastModified() }
+
+              // ---------- the service ----------
+
+              fun start(c: Context) {
+                  prefs(c).edit().putBoolean("watch_armed", true).apply()
+                  send(c, "start")
+              }
+
+              fun stop(c: Context) {
+                  prefs(c).edit().putBoolean("watch_armed", false).apply()
+                  c.stopService(Intent(c, WatchService::class.java))
+              }
+
+              fun enroll(c: Context) = send(c, "enroll")
+
+              fun test(c: Context) = send(c, "test")
+
+              // A wrong unlock try: look at who it is
+              fun trigger() {
+                  WatchService.instance?.startCheck(10)
+              }
+
+              private fun send(c: Context, cmd: String) {
+                  if (c.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                      Toast.makeText(c, Roman.of("पहले Camera की अनुमति दीजिए"), Toast.LENGTH_LONG).show()
+                      return
+                  }
+                  try {
+                      c.startForegroundService(Intent(c, WatchService::class.java).putExtra("cmd", cmd))
+                  } catch (e: Exception) {
+                      Toast.makeText(c, Roman.of("Camera guard चालू नहीं हो पाया"), Toast.LENGTH_LONG).show()
+                  }
+              }
+          }
+
+          // A face reduced to numbers: points of the face outline, brows, nose and lips, measured from the eyes
+          object FaceSig {
+              private val parts = intArrayOf(FaceContour.FACE, FaceContour.LEFT_EYEBROW_TOP, FaceContour.RIGHT_EYEBROW_TOP,
+                  FaceContour.NOSE_BRIDGE, FaceContour.NOSE_BOTTOM, FaceContour.UPPER_LIP_TOP, FaceContour.LOWER_LIP_BOTTOM)
+
+              // Only a face that looks at the camera is measured
+              fun of(face: Face): FloatArray? {
+                  if (abs(face.headEulerAngleY) > 15f || abs(face.headEulerAngleX) > 15f) return null
+                  val l = face.getLandmark(FaceLandmark.LEFT_EYE)?.position ?: return null
+                  val r = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position ?: return null
+                  val ex = (l.x - r.x).toDouble()
+                  val ey = (l.y - r.y).toDouble()
+                  val eye = hypot(ex, ey)
+                  if (eye < 10.0) return null
+                  val ux = ex / eye
+                  val uy = ey / eye
+                  val mx = (l.x + r.x) / 2.0
+                  val my = (l.y + r.y) / 2.0
+                  val out = ArrayList<Float>()
+                  for (part in parts) {
+                      val points = face.getContour(part)?.points ?: return null
+                      for (p in points) {
+                          val dx = p.x - mx
+                          val dy = p.y - my
+                          out.add(((dx * ux + dy * uy) / eye).toFloat())
+                          out.add(((-dx * uy + dy * ux) / eye).toFloat())
+                      }
+                  }
+                  return out.toFloatArray()
+              }
+
+              // 0 is the same face, bigger is more different
+              fun gap(a: FloatArray, b: FloatArray): Float {
+                  if (a.size != b.size || a.size < 2) return 9f
+                  var sum = 0.0
+                  var n = 0
+                  var i = 0
+                  while (i + 1 < a.size) {
+                      val dx = (a[i] - b[i]).toDouble()
+                      val dy = (a[i + 1] - b[i + 1]).toDouble()
+                      sum += sqrt(dx * dx + dy * dy)
+                      n++
+                      i += 2
+                  }
+                  return (sum / n).toFloat()
+              }
+
+              fun mean(list: List<FloatArray>): FloatArray? {
+                  val first = list.firstOrNull() ?: return null
+                  val out = FloatArray(first.size)
+                  var count = 0
+                  for (s in list) {
+                      if (s.size != out.size) continue
+                      for (i in out.indices) out[i] += s[i]
+                      count++
+                  }
+                  if (count == 0) return null
+                  for (i in out.indices) out[i] /= count
+                  return out
+              }
+          }
+
+          private class Frame(val data: ByteArray, val w: Int, val h: Int, val rot: Int)
+
+          class WatchService : Service(), SensorEventListener {
+              companion object {
+                  @Volatile
+                  var instance: WatchService? = null
+              }
+
+              private val main = Handler(Looper.getMainLooper())
+              private var camera: Camera? = null
+              private var previewW = 0
+              private var previewH = 0
+              private var baseRotation = 270
+              private var rotShift = 0
+              private var detector: FaceDetector? = null
+              private var tts: TextToSpeech? = null
+              private var ttsReady = false
+              private var busy = false
+              private var lastLook = 0L
+
+              // standby, check, alert, always, room, enroll, test
+              private var mode = "standby"
+              private var ownerSeen = false
+              private var unknownSeen = 0
+              private var spoke = 0
+              private var lastMove = 0L
+              private var lastPhoto = 0L
+              private var roomPhotos = 0
+              private var lastFrame: Frame? = null
+              private var faceFrame: Frame? = null
+              private val samples = ArrayList<FloatArray>()
+
+              private val screenOn = object : BroadcastReceiver() {
+                  override fun onReceive(context: Context, intent: Intent) {
+                      if (!Watch.always(context)) startCheck(12)
+                  }
+              }
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onCreate() {
+                  super.onCreate()
+                  instance = this
+                  val channel = "watch"
+                  (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+                      .createNotificationChannel(NotificationChannel(channel, "Camera guard", NotificationManager.IMPORTANCE_LOW))
+                  val note = Notification.Builder(this, channel)
+                      .setSmallIcon(android.R.drawable.ic_menu_camera)
+                      .setContentTitle(Roman.of("Camera guard चालू"))
+                      .setContentText(Roman.of("आपका फोन देख रहा हूँ"))
+                      .setOngoing(true).build()
+                  if (Build.VERSION.SDK_INT >= 29) startForeground(7, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST)
+                  else startForeground(7, note)
+                  detector = FaceDetection.getClient(FaceDetectorOptions.Builder()
+                      .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+                      .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+                      .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL).build())
+                  tts = TextToSpeech(this) { status ->
+                      if (status == TextToSpeech.SUCCESS) {
+                          tts?.language = Locale("hi", "IN")
+                          ttsReady = true
+                      }
+                  }
+                  (getSystemService(SENSOR_SERVICE) as SensorManager).let { sm ->
+                      sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+                  }
+                  registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
+                  applyMode()
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  when (intent?.getStringExtra("cmd")) {
+                      "enroll" -> startEnroll()
+                      "test" -> startTest()
+                  }
+                  return START_STICKY
+              }
+
+              override fun onDestroy() {
+                  instance = null
+                  main.removeCallbacksAndMessages(null)
+                  try {
+                      (getSystemService(SENSOR_SERVICE) as SensorManager).unregisterListener(this)
+                      unregisterReceiver(screenOn)
+                  } catch (e: Exception) {
+                  }
+                  closeCamera()
+                  tts?.shutdown()
+                  detector?.close()
+                  super.onDestroy()
+              }
+
+              // ---------- speaking ----------
+
+              private fun say(text: String) {
+                  if (!ttsReady) return
+                  val p = Bundle()
+                  p.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_ALARM)
+                  tts?.speak(text, TextToSpeech.QUEUE_FLUSH, p, "watch")
+              }
+
+              private fun note(text: String) = Toast.makeText(this, Roman.of(text), Toast.LENGTH_LONG).show()
+
+              // ---------- the camera ----------
+
+              private fun openCamera(): Boolean {
+                  if (camera != null) return true
+                  if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return false
+                  try {
+                      var id = -1
+                      val info = Camera.CameraInfo()
+                      for (i in 0 until Camera.getNumberOfCameras()) {
+                          Camera.getCameraInfo(i, info)
+                          if (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT) {
+                              id = i
+                              baseRotation = info.orientation
+                              break
+                          }
+                      }
+                      if (id < 0) return false
+                      val cam = Camera.open(id)
+                      val params = cam.parameters
+                      val size = params.supportedPreviewSizes.minByOrNull { abs(it.width * it.height - 640 * 480) }
+                      if (size == null) {
+                          cam.release()
+                          return false
+                      }
+                      params.setPreviewSize(size.width, size.height)
+                      params.previewFormat = ImageFormat.NV21
+                      cam.parameters = params
+                      cam.setPreviewTexture(SurfaceTexture(11))
+                      cam.setPreviewCallback(Camera.PreviewCallback { data, _ -> onFrame(data) })
+                      cam.startPreview()
+                      previewW = size.width
+                      previewH = size.height
+                      camera = cam
+                      return true
+                  } catch (e: Exception) {
+                      closeCamera()
+                      return false
+                  }
+              }
+
+              private fun closeCamera() {
+                  try {
+                      camera?.setPreviewCallback(null)
+                      camera?.stopPreview()
+                      camera?.release()
+                  } catch (e: Exception) {
+                  }
+                  camera = null
+                  busy = false
+              }
+
+              // ---------- modes ----------
+
+              // The mode when nothing special is going on
+              fun applyMode() {
+                  if (mode in listOf("check", "alert", "room", "enroll", "test")) return
+                  if (Watch.always(this)) {
+                      mode = "always"
+                      if (!openCamera()) mode = "standby"
+                  } else {
+                      mode = "standby"
+                      closeCamera()
+                  }
+              }
+
+              private fun endSession() {
+                  main.removeCallbacks(checkEnd)
+                  main.removeCallbacks(alertTick)
+                  main.removeCallbacks(giveUp)
+                  mode = "standby"
+                  samples.clear()
+                  applyMode()
+                  if (!Watch.armed(this)) stopSelf()
+              }
+
+              // Someone moved or woke the phone: look at who it is
+              fun startCheck(seconds: Int) {
+                  if (mode != "standby" && mode != "always") return
+                  if (System.currentTimeMillis() < Watch.quietUntil) return
+                  if (!Watch.hasFace(this)) return
+                  if (!openCamera()) return
+                  mode = "check"
+                  ownerSeen = false
+                  unknownSeen = 0
+                  spoke = 0
+                  faceFrame = null
+                  main.postDelayed(checkEnd, seconds * 1000L)
+              }
+
+              private val checkEnd = Runnable {
+                  if (mode == "check") {
+                      if (!ownerSeen) alert() else endSession()
+                  }
+              }
+
+              private fun alert() {
+                  mode = "alert"
+                  spoke = 0
+                  alertTick.run()
+                  main.postDelayed(giveUp, 70000)
+              }
+
+              // Speaks and keeps a photo, again every 15 seconds, until the owner is seen
+              private val alertTick = object : Runnable {
+                  override fun run() {
+                      if (mode != "alert") return
+                      if (spoke < 4) {
+                          say("बॉस, कोई आपका फोन छू रहा है")
+                          spoke++
+                      }
+                      savePhoto(faceFrame ?: lastFrame)
+                      main.postDelayed(this, 15000)
+                  }
+              }
+
+              private val giveUp = Runnable {
+                  when (mode) {
+                      "alert" -> endSession()
+                      "enroll" -> {
+                          say("चेहरा ठीक से नहीं दिखा, फिर से कोशिश कीजिए")
+                          endSession()
+                      }
+                      "test" -> {
+                          say("चेहरा नहीं दिखा")
+                          endSession()
+                      }
+                      else -> {}
+                  }
+              }
+
+              // ---------- the owner's face and the room ----------
+
+              private fun startEnroll() {
+                  main.removeCallbacks(giveUp)
+                  samples.clear()
+                  mode = "enroll"
+                  if (!openCamera()) {
+                      note("Camera नहीं खुला")
+                      endSession()
+                      return
+                  }
+                  note("फोन की तरफ सीधे देखिए, करीब 15 सेकंड")
+                  say("फोन की तरफ सीधे देखिए")
+                  main.postDelayed(giveUp, 40000)
+              }
+
+              private fun startTest() {
+                  main.removeCallbacks(giveUp)
+                  if (!Watch.hasFace(this)) {
+                      note("पहले अपना चेहरा सेव कीजिए")
+                      if (!Watch.armed(this)) stopSelf()
+                      return
+                  }
+                  mode = "test"
+                  if (!openCamera()) {
+                      endSession()
+                      return
+                  }
+                  main.postDelayed(giveUp, 20000)
+              }
+
+              fun room(on: Boolean) {
+                  if (mode in listOf("enroll", "test")) return
+                  if (on) {
+                      main.removeCallbacks(checkEnd)
+                      main.removeCallbacks(alertTick)
+                      roomPhotos = 0
+                      lastPhoto = 0L
+                      mode = "room"
+                      if (!openCamera()) {
+                          mode = "standby"
+                          applyMode()
+                      }
+                  } else if (mode == "room") {
+                      mode = "standby"
+                      applyMode()
+                  }
+              }
+
+              fun inRoom() = mode == "room"
+
+              fun roomCount() = roomPhotos
+
+              // ---------- looking at pictures ----------
+
+              private fun onFrame(data: ByteArray) {
+                  if (busy || mode == "standby") return
+                  val now = System.currentTimeMillis()
+                  val every = if (mode == "room" || mode == "always") 2500L else 700L
+                  if (now - lastLook < every) return
+                  lastLook = now
+                  busy = true
+                  val rot = (baseRotation + rotShift) % 360
+                  val frame = Frame(data, previewW, previewH, rot)
+                  lastFrame = frame
+                  val image = InputImage.fromByteArray(data, previewW, previewH, rot, InputImage.IMAGE_FORMAT_NV21)
+                  detector?.process(image)
+                      ?.addOnSuccessListener { faces -> seen(faces, frame) }
+                      ?.addOnFailureListener { busy = false }
+              }
+
+              private fun seen(faces: List<Face>, frame: Frame) {
+                  busy = false
+                  if (mode == "standby") return
+                  if (faces.isEmpty()) {
+                      // The phone may lie any way round, so the next try turns the picture
+                      rotShift = (rotShift + 90) % 360
+                      return
+                  }
+                  val face = faces.maxByOrNull { it.boundingBox.width() } ?: return
+                  faceFrame = frame
+                  val sig = FaceSig.of(face)
+                  val owner = Watch.face(this)
+                  val gap = if (sig != null && owner != null) FaceSig.gap(owner, sig) else 9f
+                  val isOwner = sig != null && owner != null && gap <= Watch.limit(this)
+                  when (mode) {
+                      "enroll" -> {
+                          if (sig != null) samples.add(sig)
+                          if (samples.size >= 10) {
+                              val mean = FaceSig.mean(samples)
+                              if (mean != null) {
+                                  Watch.saveFace(this, mean)
+                                  say("बॉस, आपका चेहरा सेव हो गया")
+                                  note("चेहरा सेव हो गया")
+                              }
+                              endSession()
+                          }
+                      }
+                      "test" -> if (sig != null) {
+                          note("score " + "%.3f".format(gap) + " (सीमा " + "%.3f".format(Watch.limit(this)) + ")")
+                          say(if (isOwner) "हाँ बॉस, आप ही हैं" else "ये आप नहीं लग रहे")
+                          endSession()
+                      }
+                      "check", "alert", "always" -> {
+                          if (isOwner) {
+                              ownerSeen = true
+                              Watch.ownerNear()
+                              tts?.stop()
+                              endSession()
+                          } else if (sig != null) {
+                              unknownSeen++
+                              if (unknownSeen >= 2 && mode != "alert") {
+                                  main.removeCallbacks(checkEnd)
+                                  alert()
+                              }
+                          }
+                      }
+                      "room" -> {
+                          if (isOwner) {
+                              val n = roomPhotos
+                              room(false)
+                              say(if (n == 0) "वेलकम बैक बॉस, कोई नहीं आया" else "वेलकम बैक बॉस, $n बार कोई दिखा, फोटो सेव हैं")
+                          } else if (System.currentTimeMillis() - lastPhoto > 20000) {
+                              lastPhoto = System.currentTimeMillis()
+                              roomPhotos++
+                              savePhoto(frame)
+                          }
+                      }
+                  }
+              }
+
+              private fun savePhoto(f: Frame?) {
+                  if (f == null) return
+                  try {
+                      val jpeg = ByteArrayOutputStream()
+                      YuvImage(f.data, ImageFormat.NV21, f.w, f.h, null).compressToJpeg(Rect(0, 0, f.w, f.h), 85, jpeg)
+                      var bmp = BitmapFactory.decodeByteArray(jpeg.toByteArray(), 0, jpeg.size())
+                      if (f.rot != 0) {
+                          val m = Matrix()
+                          m.postRotate(f.rot.toFloat())
+                          bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                      }
+                      val name = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date()) + ".jpg"
+                      File(Watch.dir(this), name).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                  } catch (e: Exception) {
+                  }
+              }
+
+              // ---------- the phone is moved ----------
+
+              override fun onSensorChanged(event: SensorEvent?) {
+                  val e = event ?: return
+                  val g = sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2])
+                  if (abs(g - SensorManager.GRAVITY_EARTH) > 3.5f) {
+                      val now = System.currentTimeMillis()
+                      if (now - lastMove > 2000) {
+                          lastMove = now
+                          if (!Watch.always(this)) startCheck(12)
+                      }
+                  }
+              }
+
+              override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+          }
+
+          // Photos taken by Camera guard and Room watch, newest first. Boss only.
+          class IntrudersActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  if (!boss()) {
+                      finish()
+                      return
+                  }
+                  draw()
+              }
+
+              private fun label(text: String, size: Float): TextView = TextView(this).apply {
+                  this.text = Roman.of(text)
+                  textSize = size
+                  setTextColor(Color.WHITE)
+                  setPadding(8, 24, 8, 8)
+              }
+
+              private fun draw() {
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(24, 64, 24, 64)
+                  }
+                  val files = Watch.photos(this)
+                  box.addView(label("📸 कौन आया था (" + files.size + ")", 22f))
+                  if (files.isEmpty()) box.addView(label("अभी कोई फोटो नहीं है", 15f))
+                  for (f in files.take(30)) {
+                      val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                      val bmp = BitmapFactory.decodeFile(f.path, opts)
+                      if (bmp != null) {
+                          box.addView(ImageView(this).apply {
+                              setImageBitmap(bmp)
+                              adjustViewBounds = true
+                          }, LinearLayout.LayoutParams(-1, -2))
+                      }
+                      box.addView(label(SimpleDateFormat("dd-MM-yyyy  HH:mm:ss", Locale.US).format(Date(f.lastModified())), 14f))
+                      box.addView(Button(this).apply {
+                          text = Roman.of("🗑 मिटाएँ")
+                          isAllCaps = false
+                          setOnClickListener {
+                              f.delete()
+                              draw()
+                          }
+                      })
+                  }
+                  if (files.isNotEmpty()) {
+                      box.addView(Button(this).apply {
+                          text = Roman.of("सारी फोटो मिटाएँ")
+                          isAllCaps = false
+                          setOnClickListener {
+                              android.app.AlertDialog.Builder(this@IntrudersActivity).setMessage(Roman.of("पक्का, सारी फोटो मिटानी हैं?"))
+                                  .setPositiveButton(Roman.of("हाँ")) { _, _ ->
+                                      Watch.photos(this@IntrudersActivity).forEach { it.delete() }
+                                      draw()
+                                  }
+                                  .setNegativeButton(Roman.of("नहीं"), null).show()
+                          }
+                      })
+                  }
+                  setContentView(ScrollView(this).apply {
+                      setBackgroundColor(Color.rgb(5, 10, 22))
+                      addView(box)
+                  })
+              }
+          }
+
+          // ---------- what is said (Boss only) ----------
+
+          private fun roomOn(c: String) =
+              (listOf("बाहर जा", "निकल रहा", "जा रहा हूँ", "जा रहा हूं").any { c.contains(it) } &&
+                  listOf("कमरे", "कमरा", "रूम", "room", "फोटो").any { c.contains(it) }) ||
+                  listOf("कमरे की निगरानी चालू", "room watch चालू", "निगरानी चालू करो").any { c.contains(it) }
+
+          private fun roomOff(c: String) =
+              listOf("मैं आ गया", "main aa gaya", "वापस आ गया", "आ गया हूँ", "आ गया हूं", "निगरानी बंद").any { c.contains(it) }
+
+          private fun whoCame(c: String) = listOf("कौन आया", "who came").any { c.contains(it) }
+
+          private fun faceTest(c: String) = listOf("मुझे पहचानो", "पहचानो मुझे", "पहचान लो मुझे").any { c.contains(it) }
+
+          fun isWatchCmd(c: String) = !c.contains(" कि ") && (roomOn(c) || roomOff(c) || whoCame(c) || faceTest(c))
+
+          fun JarvisService.watchCmd(command: String): Boolean {
+              if (!boss() || !isWatchCmd(command)) return false
+              val svc = WatchService.instance
+              val needStart = "पहले Settings में Privacy mode से Camera guard चालू कीजिए। ये एक बार करना ज़रूरी है"
+              when {
+                  whoCame(command) -> {
+                      val n = Watch.photos(this).size
+                      if (n == 0) reply("कोई फोटो नहीं है, कोई नहीं आया")
+                      else {
+                          reply("$n फोटो हैं, दिखा रहा हूँ")
+                          startActivity(Intent(this, IntrudersActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                      }
+                  }
+                  faceTest(command) -> {
+                      if (svc == null) reply(needStart)
+                      else {
+                          Watch.test(this)
+                          reply("ठीक है, फोन की तरफ देखिए")
+                      }
+                  }
+                  roomOff(command) -> {
+                      if (svc != null && svc.inRoom()) {
+                          val n = svc.roomCount()
+                          svc.room(false)
+                          reply(if (n == 0) "वेलकम बैक बॉस, कोई नहीं आया" else "वेलकम बैक बॉस, $n बार कोई दिखा। फोटो सेव हैं, कौन आया था बोलकर देख लीजिए")
+                      } else return false
+                  }
+                  else -> {
+                      if (svc == null) reply(needStart)
+                      else {
+                          svc.room(true)
+                          reply("ठीक है बॉस, कमरे पर नज़र रखता हूँ। कोई दिखा तो फोटो ले लूँगा। आकर मैं आ गया बोल देना")
+                      }
+                  }
+              }
+              return true
           }
           EOF
           mkdir -p app/src/main/assets
